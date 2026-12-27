@@ -747,12 +747,19 @@ public class UsoClaude : Form
         SetForegroundWindow(janela);
     }
 
+    bool DoNavegador(IntPtr j)
+    {
+        uint pid;
+        GetWindowThreadProcessId(j, out pid);
+        return processos.Contains((int)pid);
+    }
+
     // Sem isto, o que a pessoa digita iria para o navegador escondido.
     void DevolverFoco()
     {
         IntPtr atual = GetForegroundWindow();
-        if (atual == IntPtr.Zero || (atual != janela && atual != nova)) return;
-        IntPtr alvo = focoAnterior != IntPtr.Zero && focoAnterior != janela && focoAnterior != nova && IsWindow(focoAnterior) ? focoAnterior : GetShellWindow();
+        if (atual == IntPtr.Zero || !DoNavegador(atual)) return;
+        IntPtr alvo = focoAnterior != IntPtr.Zero && IsWindow(focoAnterior) && !DoNavegador(focoAnterior) ? focoAnterior : GetShellWindow();
         uint nada, dono = GetWindowThreadProcessId(atual, out nada), eu = GetCurrentThreadId();
         AttachThreadInput(eu, dono, true);
         SetForegroundWindow(alvo);

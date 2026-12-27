@@ -52,6 +52,12 @@ public static class T {
             var c = bmp.GetPixel(0, 0); return c.R + "," + c.G + "," + c.B;
         }
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr j, StringBuilder s, int n);
+    public static string Quem(IntPtr j) {
+        var t = new StringBuilder(128); var c = new StringBuilder(128); uint pid;
+        GetWindowText(j, t, 128); GetClassName(j, c, 128); GetWindowThreadProcessId(j, out pid);
+        return j + " '" + t + "' " + c + " pid " + pid;
+    }
     static void Pausa() { System.Threading.Thread.Sleep(150); }
     public static void Arrastar(int x, int y, int dx, int dy) {
         SetCursorPos(x, y); Pausa(); mouse_event(2, 0, 0, 0, UIntPtr.Zero); Pausa();
@@ -148,13 +154,14 @@ try {
     $doZero = Cronometrar { Espelhando }
 
     # Botões: atualizar, página inteira, fechar
+    Conferir "o foco segue no outro programa antes de atualizar (está em: $([T]::Quem([T]::GetForegroundWindow())))" ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
     [T]::Clicar($n.D - 85, $n.C + 18)
     $antiga = Pagina
     $piscou = 0
     Esperar 'atualizar troca a página' { if (-not (Espelhando)) { $script:piscou++ }; (Pagina) -ne $antiga -and -not [T]::IsWindow($antiga) } 20
     Start-Sleep 1
     Conferir "sem piscar ($script:piscou)" ((Espelhando) -and -not $script:piscou)
-    Conferir 'e sem tirar o foco' ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
+    Conferir "e sem tirar o foco (está em: $([T]::Quem([T]::GetForegroundWindow())), bloco $($bloco.MainWindowHandle))" ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
     [T]::Clicar($n.D - 53, $n.C + 18)
     Esperar 'a página inteira aparece na tela' { (Lugar (Pagina)).D -le $area.Right -and -not (Aberta) } 10
     [T]::PostMessage((Pagina), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
