@@ -294,6 +294,7 @@ public class UsoClaude : Form
 
     void Alternar()
     {
+        if (abrindo) Acompanhar(); // a janela pode ter aparecido agora há pouco
         if (abrindo) return;
         var abertas = Janelas();
         if (abertas.Count == 0) { Abrir(); return; }
