@@ -194,9 +194,9 @@ class Painel : Form
                 else // seta em círculo
                 {
                     float q = 5 * u;
-                    g.DrawArc(c, x - q, y - q, 2 * q, 2 * q, -50, 290);
-                    float px = x + q * 0.64f, py = y - q * 0.77f;
-                    g.DrawLines(c, new[] { new PointF(px + 0.4f * u, py - 3.4f * u), new PointF(px, py), new PointF(px - 3.6f * u, py - 0.2f * u) });
+                    g.DrawArc(c, x - q, y - q, 2 * q, 2 * q, 25, 305);
+                    float px = x + q, py = y - q * 0.42f;
+                    g.DrawLines(c, new[] { new PointF(px, py - 3.6f * u), new PointF(px, py), new PointF(px - 3.6f * u, py) });
                 }
             }
         }
