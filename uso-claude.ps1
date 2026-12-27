@@ -41,9 +41,31 @@ function Montar {
     Set-Content $marca $versao
 }
 
+# As primeiras versões rodavam dentro do PowerShell e não sabem sair sozinhas.
+function FecharVersaoPowerShell {
+    $aviso = $null
+    if (-not [Threading.EventWaitHandle]::TryOpenExisting('UsoClaude.Abrir', [ref]$aviso)) { return }
+    $aviso.Dispose()
+    $antigas = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -like '*uso-claude.ps1*' -and $_.ProcessId -ne $PID })
+    if (-not $antigas -or (Get-Process UsoClaude -ErrorAction SilentlyContinue)) { return }
+    $antigas | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    # O navegador escondido dela; fechar pela janela preserva o login
+    $perfil = Join-Path $Pasta 'navegador'
+    $paginas = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe'" |
+        Where-Object { $_.CommandLine -like "*$perfil*" -and $_.CommandLine -notlike '*--type=*' } |
+        ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })
+    if ($paginas) {
+        $paginas | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+        $paginas | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
+        $paginas | Where-Object { -not $_.HasExited } | Stop-Process -Force
+    }
+}
+
 if (-not $SemExe) {
     try {
         Montar
+        FecharVersaoPowerShell
         $opcoes = "-Url `"$Url`" -Pasta `"$Pasta`""
         if ($Silencioso) { $opcoes += ' -Silencioso' }
         Start-Process $exe -ArgumentList $opcoes -WorkingDirectory $env:USERPROFILE
