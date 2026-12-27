@@ -1,7 +1,7 @@
 name: Teste no Windows
 on:
   pull_request:
-    paths: ['uso-claude.*', 'tests/**', '.github/workflows/teste-windows.yml']
+    paths: ['uso-claude.*', 'UsoClaude.*', 'tests/**', '.github/workflows/teste-windows.yml']
 permissions:
   contents: read
 jobs:

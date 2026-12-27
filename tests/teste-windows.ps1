@@ -6,7 +6,7 @@ $saida = Join-Path $raiz 'saida-teste'
 New-Item -ItemType Directory -Force $saida | Out-Null
 $app = $pasta + '-programa'
 New-Item -ItemType Directory -Force $app | Out-Null
-Copy-Item (Join-Path $raiz 'uso-claude.*') $app
+Copy-Item (Join-Path $raiz 'uso-claude.*'), (Join-Path $raiz 'UsoClaude.*') $app -Force
 
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Text;
@@ -84,7 +84,9 @@ function Esperar([string]$oQue, [scriptblock]$condicao, [int]$segundos = 40) {
 $script:total = 0
 function Passou([string]$oQue) { $script:total++; Write-Host "OK: $oQue" }
 function AltQ { [T]::Atalho([byte[]](0x12, 0x51)) }
-function Programa { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
+function Programa { Get-CimInstance Win32_Process -Filter "Name='UsoClaude.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
+function ProgramaPS { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
+$inicio = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Conferir([string]$oQue, [bool]$ok) { if ($ok) { Passou $oQue } else { throw "Falhou: $oQue" } }
 function Painel { [T]::Achar('Uso do Claude') }
 function Pagina { [T]::Achar('Teste de uso') }
@@ -105,8 +107,10 @@ function Cronometrar([scriptblock]$condicao) {
 }
 function Iniciar {
     $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri + '#settings/usage'
+    param([switch]$SemExe)
+    $extra = @(if ($SemExe) { '-SemExe' })
     Push-Location $app # como nos dois cliques: começa dentro da pasta
-    & (Join-Path $app 'uso-claude.cmd') -Url $pagina -Pasta $pasta
+    & (Join-Path $app 'uso-claude.cmd') -Url $pagina -Pasta $pasta @extra
     Pop-Location
 }
 
@@ -115,6 +119,8 @@ try {
     Set-Content (Join-Path $pasta 'pronto.txt') '' # como quem já entrou na conta
     Set-Content (Join-Path $pasta 'reserva.txt') '0' # primeiro sem deixar o navegador pronto
 
+    Set-ItemProperty $inicio UsoClaude 'powershell.exe versao antiga'
+
     $bloco = Start-Process notepad -WindowStyle Maximized -PassThru
     Esperar 'outro programa maximizado aberto' { $bloco.Refresh(); $bloco.MainWindowHandle -ne 0 }
     [T]::SetForegroundWindow($bloco.MainWindowHandle) | Out-Null
@@ -122,6 +128,10 @@ try {
     Iniciar
     Esperar 'o widget aparece ao iniciar pelo .cmd' { Aberta } 60
     Esperar 'as barras aparecem no lugar certo' { Espelhando } 60
+    Conferir 'roda pelo .exe' ([bool](Programa))
+    Esperar 'sem PowerShell na memória' { -not (ProgramaPS) } 10
+    $liga = (Get-ItemProperty $inicio).UsoClaude
+    Conferir "o início com o Windows passa para o .exe ($liga)" ($liga -eq "`"$pasta\UsoClaude.exe`" -Silencioso")
     Start-Sleep 1
     $j = Painel; $r = Lugar $j
     [T]::Foto((Join-Path $saida 'widget.png'))
@@ -238,12 +248,30 @@ try {
     Esperar 'corte certo no tamanho grande' {
         [T]::Cor($g.E + 22, $g.C + 138) -eq '42,125,225' -and [T]::Cor($g.E + 11, $g.C + 138) -eq '48,48,48' } 30
 
+    # Versão nova por cima da que está rodando
+    $antes = (Programa).ProcessId
+    Add-Content (Join-Path $app 'UsoClaude.cs') '// versão nova'
+    Iniciar
+    Esperar 'uma versão nova substitui a que estava aberta' { $a = Programa; $a -and $a.ProcessId -ne $antes -and (Aberta) } 40
+
+    # Sem o .exe, tudo funciona igual dentro do PowerShell
+    Encerrar
+    Iniciar -SemExe
+    Esperar 'funciona também sem o .exe' { (Aberta) -and (ProgramaPS) -and -not (Programa) } 60
+    Start-Sleep 5
+    $semExe = '{0:N0} MB' -f ((Get-Process -Id (ProgramaPS).ProcessId).WorkingSet64 / 1MB)
+    ProgramaPS | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Encerrar
+    Iniciar
+    Esperar 'e volta para o .exe' { (Aberta) -and (Programa) } 60
+
     Remove-Item $app -Recurse -Force
     Conferir 'dá para apagar a pasta com ele rodando' ((Programa) -and -not (Test-Path $app))
 
-    Write-Host "::notice::$script:total conferências OK. Do zero: $doZero; com reserva: $comReserva. Memória: $gasto"
+    Write-Host "::notice::$script:total conferências OK. Do zero: $doZero; com reserva: $comReserva. Memória: $gasto; aberto sem o .exe: $semExe"
 } catch {
     [T]::Foto((Join-Path $saida 'falha.png'))
+    Write-Host "::error::$((Get-Content (Join-Path $pasta 'erro.txt') -Raw -ErrorAction SilentlyContinue) -replace '\r?\n', ' | ')"
     $r = Lugar (Painel); $pg = Lugar (Pagina)
     $vistas = (10, 20, 100, 216, 300 | ForEach-Object { $x = $_; 18, 50, 110, 150, 240 | ForEach-Object { "$x/$_=" + [T]::Cor($r.E + $x, $r.C + $_) } }) -join ' '
     $erro = Join-Path $pasta 'erro.txt'
@@ -252,6 +280,7 @@ try {
     Write-Host "::error::$_ $detalhe [processos: $navegadores] [painel $($r.E),$($r.C),$($r.D),$($r.B)] [página $($pg.E),$($pg.C),$($pg.D),$($pg.B)] [$vistas]"
     exit 1
 } finally {
+    Remove-ItemProperty $inicio UsoClaude -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$pasta*" -and $_.ProcessId -ne $PID } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($bloco) { Stop-Process -Id $bloco.Id -Force -ErrorAction SilentlyContinue }
