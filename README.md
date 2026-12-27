@@ -1,25 +1,34 @@
 # Uso do Claude
 
-Mostra a página oficial de uso do Claude numa janelinha que fica por cima de qualquer programa no Windows.
+Um widget para Windows que mostra as suas barras de uso do Claude por cima de qualquer programa.
 
-**Alt+Q** abre e fecha, de qualquer janela. Para trocar por F9, Pause ou Ctrl+Alt+U, clique com o botão direito no ícone perto do relógio e escolha **Atalho**.
+**Alt+Q** abre e fecha, de qualquer janela.
 
 ## Como usar
 
 1. Baixe o projeto em **Code > Download ZIP** e extraia numa pasta fixa, como `Documentos\UsoClaude`.
 2. Dê dois cliques em `uso-claude.cmd`. Se o Windows avisar que o arquivo veio da internet, clique em **Mais informações > Executar assim mesmo**.
-3. Entre na sua conta do Claude na janela que abrir. É só na primeira vez.
+3. Na primeira vez abre a página do Claude: entre na sua conta e feche a janela.
+4. Aperte **Alt+Q**.
 
-Clique com o botão direito no ícone perto do relógio para **Iniciar com o Windows** ou **Sair**. Para mudar de lugar, arraste a barrinha de cima. Para mudar o tamanho, use **Tamanho** no mesmo ícone. A janela volta sempre onde você a deixou.
+No widget:
+
+- arraste por qualquer parte para mudar de lugar;
+- os botões de cima atualizam, abrem a página inteira e fecham;
+- o botão direito abre o menu, que também está no ícone perto do relógio: **Atalho** (Alt+Q, F9, Pause ou Ctrl+Alt+U), **Tamanho**, **Iniciar com o Windows** e **Sair**.
+
+## Se aparecer outra coisa no lugar das barras
+
+- **Saiu da conta:** clique em **Abrir a página inteira** (a seta) e entre de novo.
+- **O Claude mudou a página:** segure **Ctrl** e gire a roda do mouse em cima do widget até as barras voltarem. **Restaurar o corte** desfaz.
 
 ## O que ele faz e o que não faz
 
-- Abre `claude.ai/new#settings/usage` no Edge (ou no Chrome, se não houver Edge), num perfil separado do seu navegador normal.
-- Não lê a página, a senha, os cookies nem os números. Quem mostra o uso é o próprio site.
-- A página recarrega cada vez que você abre a janela. Com ela aberta, os números podem ficar parados.
+- Abre `claude.ai/new#settings/usage` no Edge (ou no Chrome, se não houver Edge), num perfil separado e fora da tela. O Windows espelha no widget só o pedaço das barras, o mesmo recurso das miniaturas da barra de tarefas.
+- Não lê a página, a senha, os cookies nem os números. Os [termos da Anthropic](https://www.anthropic.com/legal/consumer-terms) não permitem acesso automatizado ao Claude sem chave de API ou autorização.
+- Não atualiza sozinho em intervalos. A página recarrega quando você abre o widget ou clica em atualizar.
+- Depois de fechar o widget, o navegador fica pronto por 10 minutos para reabrir na hora, e então sai da memória. Para ele sair logo, desmarque **Abrir mais rápido** no menu.
 - Não aparece por cima de jogos em tela cheia exclusiva.
-
-Ele não mostra o uso num painel próprio porque os [termos da Anthropic](https://www.anthropic.com/legal/consumer-terms) não permitem acesso automatizado ao Claude sem chave de API ou autorização.
 
 ## Remover
 

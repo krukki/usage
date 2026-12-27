@@ -4,6 +4,9 @@ $raiz = Split-Path $PSScriptRoot
 $pasta = Join-Path $env:TEMP ('UsoClaudeTeste' + (Get-Random))
 $saida = Join-Path $raiz 'saida-teste'
 New-Item -ItemType Directory -Force $saida | Out-Null
+$app = $pasta + '-programa'
+New-Item -ItemType Directory -Force $app | Out-Null
+Copy-Item (Join-Path $raiz 'uso-claude.*') $app
 
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Text;
@@ -20,12 +23,15 @@ public static class T {
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr j, uint t);
     [DllImport("user32.dll")] static extern void keybd_event(byte t, byte s, uint o, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr j);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr j);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr j, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     public static IntPtr Achar(string titulo) {
         IntPtr achada = IntPtr.Zero;
         EnumWindows(delegate(IntPtr j, IntPtr p) {
             var s = new StringBuilder(256); GetWindowText(j, s, 256);
-            if (IsWindowVisible(j) && s.ToString().StartsWith(titulo)) { achada = j; return false; }
+            if (IsWindowVisible(j) && s.ToString().StartsWith(titulo) && !s.ToString().Contains("powershell")) { achada = j; return false; }
             return true;
         }, IntPtr.Zero);
         return achada;
@@ -45,6 +51,12 @@ public static class T {
             using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, new Size(1, 1));
             var c = bmp.GetPixel(0, 0); return c.R + "," + c.G + "," + c.B;
         }
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr j, StringBuilder s, int n);
+    public static string Quem(IntPtr j) {
+        var t = new StringBuilder(128); var c = new StringBuilder(128); uint pid;
+        GetWindowText(j, t, 128); GetClassName(j, c, 128); GetWindowThreadProcessId(j, out pid);
+        return j + " '" + t + "' " + c + " pid " + pid;
     }
     static void Pausa() { System.Threading.Thread.Sleep(150); }
     public static void Arrastar(int x, int y, int dx, int dy) {
@@ -74,122 +86,170 @@ function Passou([string]$oQue) { $script:total++; Write-Host "OK: $oQue" }
 function AltQ { [T]::Atalho([byte[]](0x12, 0x51)) }
 function Programa { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
 function Conferir([string]$oQue, [bool]$ok) { if ($ok) { Passou $oQue } else { throw "Falhou: $oQue" } }
-function Janela { [T]::Achar('Teste de uso') }
-function Aberta { (Janela) -ne [IntPtr]::Zero }
+function Painel { [T]::Achar('Uso do Claude') }
+function Pagina { [T]::Achar('Teste de uso') }
+function Aberta { (Painel) -ne [IntPtr]::Zero }
+function Navegador { Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
+function Lugar([IntPtr]$j) { $r = New-Object T+R; [T]::GetWindowRect($j, [ref]$r) | Out-Null; $r }
+# Azul da página de teste no lugar certo do widget
+function Espelhando { $r = Lugar (Painel); [T]::Cor($r.E + 20, $r.C + 110) -eq '42,125,225' }
+function Encerrar {
+    Programa | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Navegador | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Esperar 'programa encerrado' { -not (Programa) -and -not (Navegador) }
+}
+function Cronometrar([scriptblock]$condicao) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $condicao)) { if ($c.Elapsed.TotalSeconds -gt 30) { throw 'Falhou: demorou mais de 30 s' }; Start-Sleep -Milliseconds 20 }
+    '{0:N1} s' -f $c.Elapsed.TotalSeconds
+}
 function Iniciar {
     $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri + '#settings/usage'
-    & (Join-Path $raiz 'uso-claude.cmd') -Url $pagina -Pasta $pasta
+    Push-Location $app # como nos dois cliques: começa dentro da pasta
+    & (Join-Path $app 'uso-claude.cmd') -Url $pagina -Pasta $pasta
+    Pop-Location
 }
 
 try {
-    Iniciar
-    Esperar 'abre ao iniciar pelo .cmd' { Aberta } 60
-    $j = Janela
-    Esperar 'fica marcada como sempre por cima' { ([T]::GetWindowLong($j, -20) -band 8) -ne 0 }
-    Start-Sleep 1
-
-    $r = New-Object T+R; [T]::GetWindowRect($j, [ref]$r) | Out-Null
-    $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    Conferir "começa no canto de baixo, à direita ($($r.E),$($r.C),$($r.D),$($r.B) em $area)" `
-        ($r.D -le $area.Right -and $r.D -ge $area.Right - 60 -and $r.B -le $area.Bottom -and $r.B -ge $area.Bottom - 60)
+    New-Item -ItemType Directory -Force $pasta | Out-Null
+    Set-Content (Join-Path $pasta 'pronto.txt') '' # como quem já entrou na conta
+    Set-Content (Join-Path $pasta 'reserva.txt') '0' # primeiro sem deixar o navegador pronto
 
     $bloco = Start-Process notepad -WindowStyle Maximized -PassThru
     Esperar 'outro programa maximizado aberto' { $bloco.Refresh(); $bloco.MainWindowHandle -ne 0 }
     [T]::SetForegroundWindow($bloco.MainWindowHandle) | Out-Null
-    Start-Sleep 1
-    Conferir 'continua visível por cima do outro programa' `
-        ([T]::NoPonto(($r.E + $r.D) / 2, ($r.C + $r.B) / 2) -eq $j)
-    [T]::Foto((Join-Path $saida 'por-cima.png'))
 
-    # Sem a cara de navegador: a barra dele some, entra a nossa, e os cantos ficam arredondados
-    $programa = (Programa).ProcessId
-    $meio = [int](($r.E + $r.D) / 2)
-    $topoBarra = $r.C..($r.C + 60) | Where-Object { [T]::Dono($meio, $_) -eq $programa } | Select-Object -First 1
-    Conferir 'a nossa barra aparece no topo' ([bool]$topoBarra)
-    $topoPagina = $topoBarra..($topoBarra + 60) | Where-Object { [T]::NoPonto($meio, $_) -eq $j } | Select-Object -First 1
-    Conferir "a página vem logo abaixo da barra (barra $topoBarra, página $topoPagina, janela $($r.C))" ([bool]$topoPagina)
-    $sobra = @($r.C..($topoBarra - 1) | Where-Object { $_ -lt $topoBarra -and [T]::NoPonto($meio, $_) -eq $j })
-    Conferir "não sobra nada da barra do navegador ($($sobra.Count) linhas)" ($sobra.Count -eq 0)
-    $corBarra = [T]::Cor($meio - 60, $topoBarra + 5); $corPagina = [T]::Cor($meio, $topoPagina + 5)
-    Conferir "cores na tela: barra $corBarra, página $corPagina" ($corBarra -in '250,249,245', '38,38,36' -and $corPagina -eq '140,199,214')
-    $base = ($r.B)..($r.B - 40) | Where-Object { [T]::NoPonto($meio, $_) -eq $j } | Select-Object -First 1
-    $lado = ($r.E)..($r.E + 40) | Where-Object { [T]::NoPonto($_, [int](($r.C + $r.B) / 2)) -eq $j } | Select-Object -First 1
-    Conferir 'canto de baixo arredondado' ([T]::NoPonto($lado, $base) -ne $j)
-
-    [T]::Arrastar($meio, $topoBarra + 10, -120, 5)
-    $n = New-Object T+R; [T]::GetWindowRect($j, [ref]$n) | Out-Null
-    Conferir "arrastar a barra leva a janela ($($r.E),$($r.C) para $($n.E),$($n.C))" ($n.E -eq $r.E - 120 -and $n.C -eq $r.C + 5)
-    Conferir 'a barra acompanha a janela' ([T]::Dono($meio - 120, $topoBarra + 15) -eq $programa)
-
-    [T]::SetWindowPos($j, [IntPtr]::Zero, 80, 60, 520, 560, 4) | Out-Null
-    Start-Sleep 1
-    AltQ
-    Esperar 'Alt+Q fecha' { -not (Aberta) }
-
-    [T]::SetForegroundWindow($bloco.MainWindowHandle) | Out-Null
-    AltQ
-    Esperar 'Alt+Q abre de dentro de outro programa' { Aberta }
-    Esperar 'volta no lugar e tamanho onde foi deixada' {
-        $n = New-Object T+R; [T]::GetWindowRect((Janela), [ref]$n) | Out-Null
-        $n.E -eq 80 -and $n.C -eq 60 -and ($n.D - $n.E) -eq 520 -and ($n.B - $n.C) -eq 560
-    }
-
-    AltQ
-    Esperar 'fecha de novo' { -not (Aberta) }
     Iniciar
-    Esperar 'abrir o arquivo de novo reaproveita o que já está rodando' { Aberta } 60
-
+    Esperar 'o widget aparece ao iniciar pelo .cmd' { Aberta } 60
+    Esperar 'as barras aparecem no lugar certo' { Espelhando } 60
     Start-Sleep 1
-    $n = New-Object T+R; [T]::GetWindowRect((Janela), [ref]$n) | Out-Null
-    $x = $n.D - 28; $y = $n.C..($n.C + 60) | Where-Object { [T]::Dono($x, $_) -eq (Programa).ProcessId } | Select-Object -First 1
-    [T]::Clicar($x, $y + 12)
-    Esperar 'o X fecha' { -not (Aberta) }
+    $j = Painel; $r = Lugar $j
+    [T]::Foto((Join-Path $saida 'widget.png'))
+    Conferir 'fica marcado como sempre por cima' (([T]::GetWindowLong($j, -20) -band 8) -ne 0)
+    $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    Conferir "começa no canto de baixo, à direita ($($r.E),$($r.C),$($r.D),$($r.B))" `
+        ($r.D -eq $area.Right - 16 -and $r.B -eq $area.Bottom - 16)
+    Conferir 'fica por cima do outro programa' ([T]::NoPonto($r.E + 60, $r.C + 60) -eq $j)
+    $cores = foreach ($x in 3..($r.D - $r.E - 4) | Where-Object { $_ % 12 -eq 3 }) {
+        foreach ($y in 4..($r.B - $r.C - 6) | Where-Object { $_ % 12 -eq 4 }) { [T]::Cor($r.E + $x, $r.C + $y) }
+    }
+    Conferir "só aparece o pedaço das barras ($($cores.Count) pontos)" (-not ($cores -like '2??,0,0'))
+    Conferir 'corte exato' ([T]::Cor($r.E + 10, $r.C + 110) -eq '48,48,48' -and [T]::Cor($r.E + 216, $r.C + 110) -eq '48,48,48' `
+        -and [T]::Cor($r.E + 20, $r.C + 100) -eq '48,48,48' -and [T]::Cor($r.E + 20, $r.C + 146) -eq '48,48,48')
+
+    $p = Lugar (Pagina)
+    Conferir "o navegador fica fora da tela ($($p.E))" ($p.E -ge [Windows.Forms.SystemInformation]::VirtualScreen.Right)
+    Conferir 'e fora do Alt+Tab' (([T]::GetWindowLong((Pagina), -20) -band 0x80) -ne 0)
+    Conferir 'o foco continua no outro programa' ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
+
+    [T]::Arrastar($r.E + 200, $r.C + 60, -120, -35)
+    $n = Lugar $j
+    Conferir "arrasta por qualquer parte ($($r.E),$($r.C) para $($n.E),$($n.C))" ($n.E -eq $r.E - 120 -and $n.C -eq $r.C - 35)
     AltQ
-    Esperar 'abre depois do X' { Aberta }
+    Esperar 'Alt+Q fecha' { -not (Aberta) } 5
+    Esperar 'o navegador sai da memória ao fechar' { -not (Navegador) } 20
+    AltQ
+    Esperar 'Alt+Q abre de dentro de outro programa' { Aberta } 5
+    Conferir 'volta no lugar onde foi deixado' ((Lugar (Painel)).E -eq $n.E -and (Lugar (Painel)).C -eq $n.C)
+    $doZero = Cronometrar { Espelhando }
+
+    # Botões: atualizar, página inteira, fechar
+    Conferir "o foco segue no outro programa antes de atualizar (está em: $([T]::Quem([T]::GetForegroundWindow())))" ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
+    [T]::Clicar($n.D - 85, $n.C + 18)
+    $antiga = Pagina
+    $piscou = 0
+    Esperar 'atualizar troca a página' { if (-not (Espelhando)) { $script:piscou++ }; (Pagina) -ne $antiga -and -not [T]::IsWindow($antiga) } 20
+    Start-Sleep 1
+    Conferir "sem piscar ($script:piscou)" ((Espelhando) -and -not $script:piscou)
+    Conferir "e sem tirar o foco (está em: $([T]::Quem([T]::GetForegroundWindow())), bloco $($bloco.MainWindowHandle))" ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
+    [T]::Clicar($n.D - 53, $n.C + 18)
+    Esperar 'a página inteira aparece na tela' { (Lugar (Pagina)).D -le $area.Right -and -not (Aberta) } 10
+    [T]::PostMessage((Pagina), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Esperar 'fecha a página' { -not (Navegador) } 20
+    AltQ
+    Esperar 'e volta a ser widget' { (Aberta) -and (Espelhando) } 30
+    [T]::Clicar($n.D - 21, $n.C + 18)
+    Esperar 'o X fecha' { -not (Aberta) } 5
 
     foreach ($vez in 1..5) {
         AltQ
-        Esperar "fecha rápido ($vez)" { -not (Aberta) }
+        Esperar "reabre logo em seguida ($vez)" { Aberta } 5
+        Start-Sleep -Milliseconds (300 * $vez)
         AltQ
-        Esperar "reabre logo em seguida ($vez)" { Aberta } 15
+        Esperar "fecha rápido ($vez)" { -not (Aberta) } 5
     }
+    Esperar 'não sobra navegador aberto' { -not (Navegador) } 30
 
+    Iniciar
+    Esperar 'abrir o arquivo de novo reaproveita o que já está rodando' { (Aberta) -and (Espelhando) } 60
     $copias = @(Programa)
     Conferir 'só uma cópia rodando' ($copias.Count -eq 1)
+    $aberto = (Get-Process -Id (@($copias.ProcessId) + @((Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
+        Where-Object { $_.ParentProcessId -in @(Navegador).ProcessId -or $_.CommandLine -like "*$pasta*" }).ProcessId) | Select-Object -Unique) |
+        Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB
 
     AltQ
-    Esperar 'fecha para medir' { -not (Aberta) }
-    Esperar 'o navegador sai da memória ao fechar' {
-        -not (Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" })
-    }
-    Start-Sleep 5
+    Esperar 'fecha para medir' { -not (Aberta) -and -not (Navegador) } 20
+    Start-Sleep 3
     $p = Get-Process -Id $copias[0].ProcessId
     $cpu = $p.TotalProcessorTime.TotalMilliseconds
     Start-Sleep 10
     $p.Refresh()
-    $gasto = 'memória {0:N0} MB (privada {1:N0} MB), CPU {2:N0} ms em 10 s' -f `
-        ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu)
+    $gasto = 'fechado {0:N0} MB (privada {1:N0} MB), CPU {2:N0} ms em 10 s; aberto com página de teste {3:N0} MB' -f `
+        ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu), $aberto
 
-    # Outro atalho, escolhido antes de abrir o programa
-    Stop-Process -Id $p.Id -Force
-    Esperar 'programa encerrado' { -not (Programa) }
-    Set-Content (Join-Path $pasta 'atalho.txt') 'F9'
+    # Navegador de reserva: reabre na hora e sai da memória depois do prazo
+    Encerrar
+    Set-Content (Join-Path $pasta 'reserva.txt') '12'
     Iniciar
-    Esperar 'abre com outro atalho salvo' { Aberta } 60
-    Start-Sleep 1
+    Esperar 'abre com reserva' { (Aberta) -and (Espelhando) } 60
+    Start-Sleep 3
     AltQ
-    Start-Sleep 2
-    Conferir 'Alt+Q deixa de valer' (Aberta)
-    [T]::Atalho([byte[]](0x78))
-    Esperar 'F9 fecha' { -not (Aberta) }
+    Esperar 'fecha e deixa pronto' { -not (Aberta) } 5
+    Start-Sleep 5
+    Conferir 'o navegador fica de reserva, fora da tela' ((Lugar (Pagina)).E -ge [Windows.Forms.SystemInformation]::VirtualScreen.Right)
+    AltQ
+    $comReserva = Cronometrar { Espelhando }
+    foreach ($vez in 1..4) { AltQ; Start-Sleep -Milliseconds 250 }
+    Esperar 'aguenta apertar várias vezes' { (Aberta) -and (Espelhando) } 10
+    AltQ
+    Esperar 'fecha' { -not (Aberta) } 5
+    Start-Sleep 6
+    Conferir 'ainda pronto antes do prazo' ([bool](Navegador))
+    Esperar 'e sai da memória depois do prazo' { -not (Navegador) } 25
+    AltQ
+    Esperar 'e abre de novo depois disso' { (Aberta) -and (Espelhando) } 30
 
-    Write-Host "::notice::$script:total conferências OK. Fechado: $gasto"
+    # Outro atalho e outro tamanho, escolhidos antes; e primeira vez, sem login
+    Encerrar
+    Set-Content (Join-Path $pasta 'atalho.txt') 'F9'
+    Set-Content (Join-Path $pasta 'tamanho.txt') '2'
+    Remove-Item (Join-Path $pasta 'pronto.txt'), (Join-Path $pasta 'lugar.txt')
+    Iniciar
+    Esperar 'na primeira vez abre a página inteira, para entrar na conta' {
+        (Pagina) -ne [IntPtr]::Zero -and (Lugar (Pagina)).D -le $area.Right -and -not (Aberta) } 60
+    Start-Sleep 1
+    [T]::Atalho([byte[]](0x78))
+    Esperar 'F9 fecha' { (Pagina) -eq [IntPtr]::Zero } 10
+    [T]::Atalho([byte[]](0x78))
+    Esperar 'F9 abre o widget' { Aberta } 5
+    $g = Lugar (Painel)
+    Conferir "tamanho grande ($($g.D - $g.E) x $($g.B - $g.C))" (($g.D - $g.E) -eq 492 -and ($g.B - $g.C) -eq 323)
+    Esperar 'corte certo no tamanho grande' {
+        [T]::Cor($g.E + 22, $g.C + 138) -eq '42,125,225' -and [T]::Cor($g.E + 11, $g.C + 138) -eq '48,48,48' } 30
+
+    Remove-Item $app -Recurse -Force
+    Conferir 'dá para apagar a pasta com ele rodando' ((Programa) -and -not (Test-Path $app))
+
+    Write-Host "::notice::$script:total conferências OK. Do zero: $doZero; com reserva: $comReserva. Memória: $gasto"
 } catch {
     [T]::Foto((Join-Path $saida 'falha.png'))
+    $r = Lugar (Painel); $pg = Lugar (Pagina)
+    $vistas = (10, 20, 100, 216, 300 | ForEach-Object { $x = $_; 18, 50, 110, 150, 240 | ForEach-Object { "$x/$_=" + [T]::Cor($r.E + $x, $r.C + $_) } }) -join ' '
     $erro = Join-Path $pasta 'erro.txt'
     $detalhe = if (Test-Path $erro) { (Get-Content $erro -Raw) -replace '\r?\n', ' | ' } else { '' }
     $navegadores = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$pasta*" -and $_.CommandLine -notlike '*--type=*' }).Name -join ', '
-    Write-Host "::error::$_ $detalhe [processos: $navegadores]"
+    Write-Host "::error::$_ $detalhe [processos: $navegadores] [painel $($r.E),$($r.C),$($r.D),$($r.B)] [página $($pg.E),$($pg.C),$($pg.D),$($pg.B)] [$vistas]"
     exit 1
 } finally {
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$pasta*" -and $_.ProcessId -ne $PID } |

@@ -1,6 +1,7 @@
-﻿# Uso do Claude: mostra a página oficial de uso numa janelinha por cima de tudo.
-# Alt+Q abre e fecha (dá para trocar no ícone perto do relógio). Este script só abre e posiciona a janela do navegador:
-# não lê a página, a senha, os cookies nem os números.
+﻿# Uso do Claude: um widget com as suas barras de uso, por cima de tudo.
+# Alt+Q abre e fecha (dá para trocar no ícone perto do relógio). Este script abre a página
+# oficial num navegador escondido e pede ao Windows para espelhar na tela o pedaço das barras.
+# Não lê a página, a senha, os cookies nem os números.
 param(
     [string]$Url = 'https://claude.ai/new#settings/usage',
     [string]$Pasta = (Join-Path $env:LOCALAPPDATA 'UsoClaude'),
@@ -9,6 +10,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Pasta | Out-Null
+# Sem isto, o Windows não deixa apagar nem mover a pasta do programa enquanto ele roda.
+[Environment]::CurrentDirectory = $env:USERPROFILE
 
 $codigo = @'
 using System;
@@ -24,17 +27,31 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// A barrinha fina que substitui a barra do navegador: arrasta e fecha.
-class Barra : Form
-{
-    public Action AoFechar;
-    public Action<Point> AoArrastar; // quanto o mouse andou desde o clique
-    public Action AoPegar, AoSoltar;
-    Point pego;
-    bool arrastando, sobreFechar;
-    Color fundo, traco;
+[StructLayout(LayoutKind.Sequential)]
+public struct RECT { public int E, C, D, B; } // esquerda, cima, direita, baixo
 
-    public Barra()
+// O widget: um cabeçalho nosso e, embaixo, um espelho ao vivo do pedaço da página com as barras.
+// Quem desenha o espelho é o Windows (o mesmo recurso das miniaturas da barra de tarefas);
+// o programa não recebe o conteúdo.
+class Painel : Form
+{
+    // Medidas em pixels a 100%. O corte é onde ficam as barras na página, a partir do canto dela.
+    const int CorteX = 28, CorteY = 233, CorteL = 388, CorteA = 215;
+    const int Topo = 36, Pe = 8, Lado = 6, Botao = 32;
+
+    public Action AoFechar, AoAtualizar, AoAbrirPagina, AoMover;
+    public Action<int> AoAjustar;
+    double fator = 1;
+    IntPtr espelho = IntPtr.Zero, origem = IntPtr.Zero;
+    Rectangle ultimoCorte;
+    int opacidade, sobre = -1;
+    bool arrastando, atualizando;
+    Point pego, inicio;
+    Color fundo, texto, fraco;
+    readonly System.Windows.Forms.Timer surgir = new System.Windows.Forms.Timer();
+    readonly ToolTip dica = new ToolTip();
+
+    public Painel()
     {
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
@@ -42,7 +59,9 @@ class Barra : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         DoubleBuffered = true;
-        Text = "Barra do uso do Claude";
+        Text = "Uso do Claude";
+        surgir.Interval = 16;
+        surgir.Tick += delegate { opacidade = Math.Min(255, opacidade + 28); AplicarOpacidade(); if (opacidade == 255) surgir.Stop(); };
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -51,90 +70,195 @@ class Barra : Form
         get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; } // não rouba o foco, fora do Alt+Tab
     }
 
-    public void SeguirTema()
+    public static Size Tamanho(double fator) { return new Size((int)((CorteL + Lado) * fator), (int)((Topo + CorteA + Pe) * fator)); }
+
+    public void Preparar(double novoFator)
     {
+        fator = novoFator;
+        Size = Tamanho(fator);
+
         object claro;
         using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
             claro = k == null ? null : k.GetValue("AppsUseLightTheme");
         bool escuro = claro is int && (int)claro == 0;
-        fundo = escuro ? Color.FromArgb(38, 38, 36) : Color.FromArgb(250, 249, 245);
-        traco = escuro ? Color.FromArgb(150, 149, 143) : Color.FromArgb(120, 118, 110);
+        fundo = escuro ? Color.FromArgb(48, 48, 48) : Color.White;
+        texto = escuro ? Color.FromArgb(238, 238, 238) : Color.FromArgb(28, 28, 28);
+        fraco = escuro ? Color.FromArgb(165, 165, 165) : Color.FromArgb(105, 105, 105);
+        BackColor = fundo;
+
+        int redondo = 2, borda = escuro ? 0x505050 : 0xD6D6D6;
+        DwmSetWindowAttribute(Handle, 34, ref borda, 4);
+        if (DwmSetWindowAttribute(Handle, 33, ref redondo, 4) != 0) // Windows 10 não arredonda sozinho
+            using (var forma = new GraphicsPath())
+            {
+                int d = (int)(20 * fator);
+                forma.AddArc(0, 0, d, d, 180, 90);
+                forma.AddArc(Width - d, 0, d, d, 270, 90);
+                forma.AddArc(Width - d, Height - d, d, d, 0, 90);
+                forma.AddArc(0, Height - d, d, d, 90, 90);
+                forma.CloseFigure();
+                Region = new Region(forma);
+            }
         Invalidate();
     }
 
-    public void Colocar(Rectangle r, int diametro)
+    // "pagina" é o retângulo da página dentro da área útil da janela do navegador.
+    public void Espelhar(IntPtr janela, Rectangle pagina, int ajuste)
     {
-        if (Bounds != r)
+        var corte = new Rectangle(pagina.X + (int)(CorteX * fator), pagina.Y + (int)((CorteY + ajuste) * fator),
+            (int)(CorteL * fator), (int)(CorteA * fator));
+        if (espelho != IntPtr.Zero && origem == janela && corte == ultimoCorte) return;
+        IntPtr anterior = IntPtr.Zero;
+        if (espelho == IntPtr.Zero || origem != janela)
         {
-            bool mudouTamanho = Size != r.Size;
-            Bounds = r;
-            if (mudouTamanho)
-            {
-                using (var forma = new GraphicsPath())
-                {
-                    forma.AddArc(0, 0, diametro, diametro, 180, 90);
-                    forma.AddArc(r.Width - diametro, 0, diametro, diametro, 270, 90);
-                    forma.AddLine(r.Width, r.Height, 0, r.Height);
-                    forma.CloseFigure();
-                    var antiga = Region;
-                    Region = new Region(forma);
-                    if (antiga != null) antiga.Dispose();
-                }
-                Invalidate();
-            }
+            IntPtr novo;
+            if (DwmRegisterThumbnail(Handle, janela, out novo) != 0) return;
+            anterior = espelho; // continua na tela até o novo estar por cima
+            espelho = novo;
+            origem = janela;
+            surgir.Stop();
+            opacidade = anterior == IntPtr.Zero ? 0 : 255;
+            if (opacidade == 0) surgir.Start();
         }
-        if (!Visible) Visible = true;
+        ultimoCorte = corte;
+        var p = new Propriedades();
+        p.Campos = 0x1 | 0x2 | 0x4 | 0x8 | 0x10;
+        p.Destino.C = (int)(Topo * fator);
+        p.Destino.D = corte.Width;
+        p.Destino.B = p.Destino.C + corte.Height;
+        p.Origem.E = corte.Left; p.Origem.C = corte.Top; p.Origem.D = corte.Right; p.Origem.B = corte.Bottom;
+        p.Opacidade = (byte)opacidade;
+        p.Visivel = 1;
+        p.SoAreaUtil = 1;
+        DwmUpdateThumbnailProperties(espelho, ref p);
+        if (anterior != IntPtr.Zero) DwmUnregisterThumbnail(anterior);
     }
 
-    Rectangle AreaFechar { get { return new Rectangle(Width - Height * 3 / 2, 0, Height * 3 / 2, Height); } }
+    void AplicarOpacidade()
+    {
+        if (espelho == IntPtr.Zero) return;
+        var p = new Propriedades();
+        p.Campos = 0x4;
+        p.Opacidade = (byte)opacidade;
+        DwmUpdateThumbnailProperties(espelho, ref p);
+    }
+
+    public bool Atualizando { set { if (atualizando != value) { atualizando = value; Invalidate(); } } }
+
+    public void Limpar()
+    {
+        surgir.Stop();
+        if (espelho != IntPtr.Zero) DwmUnregisterThumbnail(espelho);
+        espelho = origem = IntPtr.Zero;
+        ultimoCorte = Rectangle.Empty;
+    }
+
+    // Botões da direita para a esquerda: fechar, abrir a página, atualizar.
+    Rectangle AreaBotao(int i)
+    {
+        int l = (int)(Botao * fator);
+        return new Rectangle(Width - (int)(5 * fator) - l * (i + 1), 0, l, (int)(Topo * fator));
+    }
+
+    int BotaoEm(Point p)
+    {
+        for (int i = 0; i < 3; i++) if (AreaBotao(i).Contains(p)) return i;
+        return -1;
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        float u = (float)fator;
         g.Clear(fundo);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        float u = Height / 28f;
-        using (var caneta = new Pen(traco, 3 * u))
+
+        using (var fonte = new Font("Segoe UI Semibold", 13.5f * u, FontStyle.Regular, GraphicsUnit.Pixel))
+            TextRenderer.DrawText(g, atualizando ? "Atualizando…" : "Uso do Claude", fonte, new Rectangle((int)(13 * u), 0, Width / 2, (int)(Topo * u)),
+                atualizando ? fraco : texto, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        using (var fonte = new Font("Segoe UI", 13f * u, FontStyle.Regular, GraphicsUnit.Pixel))
+            TextRenderer.DrawText(g, "Carregando…", fonte, new Rectangle(0, (int)(Topo * u), Width, (int)(CorteA * u)),
+                fraco, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+        for (int i = 0; i < 3; i++)
         {
-            caneta.StartCap = caneta.EndCap = LineCap.Round;
-            g.DrawLine(caneta, Width / 2f - 14 * u, Height / 2f, Width / 2f + 14 * u, Height / 2f);
-        }
-        var x = AreaFechar;
-        using (var caneta = new Pen(sobreFechar ? Color.FromArgb(216, 72, 50) : traco, 1.6f * u))
-        {
-            float cx = x.X + x.Width / 2f, cy = Height / 2f, t = 4.5f * u;
-            g.DrawLine(caneta, cx - t, cy - t, cx + t, cy + t);
-            g.DrawLine(caneta, cx - t, cy + t, cx + t, cy - t);
+            var r = AreaBotao(i);
+            float x = r.X + r.Width / 2f, y = r.Y + r.Height / 2f, t = 4.5f * u;
+            using (var c = new Pen(sobre == i ? texto : fraco, 1.5f * u))
+            {
+                c.StartCap = c.EndCap = LineCap.Round;
+                c.LineJoin = LineJoin.Round;
+                if (i == 0)
+                {
+                    g.DrawLine(c, x - t, y - t, x + t, y + t);
+                    g.DrawLine(c, x - t, y + t, x + t, y - t);
+                }
+                else if (i == 1) // seta para fora
+                {
+                    g.DrawLine(c, x - t, y + t, x + t, y - t);
+                    g.DrawLines(c, new[] { new PointF(x - t * 0.5f, y - t), new PointF(x + t, y - t), new PointF(x + t, y + t * 0.5f) });
+                }
+                else // seta em círculo
+                {
+                    float q = 5 * u;
+                    g.DrawArc(c, x - q, y - q, 2 * q, 2 * q, 25, 305);
+                    float px = x + q, py = y - q * 0.42f;
+                    g.DrawLines(c, new[] { new PointF(px, py - 3.6f * u), new PointF(px, py), new PointF(px - 3.6f * u, py) });
+                }
+            }
         }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button != MouseButtons.Left || AreaFechar.Contains(e.Location)) return;
+        if (e.Button != MouseButtons.Left || BotaoEm(e.Location) >= 0) return;
         arrastando = true;
         pego = Cursor.Position;
-        AoPegar();
+        inicio = Location;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (arrastando) { AoArrastar(new Point(Cursor.Position.X - pego.X, Cursor.Position.Y - pego.Y)); return; }
-        bool sobre = AreaFechar.Contains(e.Location);
-        if (sobre != sobreFechar) { sobreFechar = sobre; Invalidate(); }
+        if (arrastando)
+        {
+            Location = new Point(inicio.X + Cursor.Position.X - pego.X, inicio.Y + Cursor.Position.Y - pego.Y);
+            return;
+        }
+        int b = BotaoEm(e.Location);
+        if (b == sobre) return;
+        sobre = b;
+        dica.SetToolTip(this, b == 0 ? "Fechar" : b == 1 ? "Abrir a página inteira" : b == 2 ? "Atualizar" : "");
+        Invalidate();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (arrastando) { arrastando = false; AoSoltar(); }
-        else if (e.Button == MouseButtons.Left && AreaFechar.Contains(e.Location)) AoFechar();
+        if (e.Button != MouseButtons.Left) return;
+        if (arrastando) { arrastando = false; AoMover(); return; }
+        int b = BotaoEm(e.Location);
+        if (b == 0) AoFechar(); else if (b == 1) AoAbrirPagina(); else if (b == 2) AoAtualizar();
     }
 
-    protected override void OnMouseLeave(EventArgs e) { sobreFechar = false; Invalidate(); }
+    // Ctrl + roda do mouse corrige o corte se o Claude mudar as barras de lugar.
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if ((ModifierKeys & Keys.Control) != 0) AoAjustar(e.Delta > 0 ? -6 : 6);
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { sobre = -1; Invalidate(); }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Propriedades { public int Campos; public RECT Destino, Origem; public byte Opacidade; public int Visivel, SoAreaUtil; }
+    [DllImport("dwmapi.dll")] static extern int DwmRegisterThumbnail(IntPtr destino, IntPtr origem, out IntPtr id);
+    [DllImport("dwmapi.dll")] static extern int DwmUnregisterThumbnail(IntPtr id);
+    [DllImport("dwmapi.dll")] static extern int DwmUpdateThumbnailProperties(IntPtr id, ref Propriedades p);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr j, int qual, ref int valor, int tamanho);
 }
 
 public class UsoClaude : Form
 {
-    const int LarguraPadrao = 460, AlturaPadrao = 640, Margem = 16;
+    // O corte do Painel depende da página ter sempre este tamanho.
+    const int Largura = 460, Altura = 640, Margem = 16;
     const string ChaveInicio = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string NomeInicio = "UsoClaude";
 
@@ -150,19 +274,26 @@ public class UsoClaude : Form
         new Atalho("Pause", 0, Keys.Pause),
         new Atalho("Ctrl+Alt+U", CTRL | ALT, Keys.U)
     };
+    static readonly string[] NomesTamanho = { "Pequeno", "Médio", "Grande" };
+    static readonly double[] Tamanhos = { 0.85, 1, 1.25 };
 
-    readonly string script, url, perfil, arquivoPosicao, arquivoAtalho;
-    readonly ToolStripMenuItem itemAbrir = new ToolStripMenuItem(), itemAtalho = new ToolStripMenuItem("Atalho");
-    Atalho atalho;
+    readonly string script, url, pasta, perfil, arquivoAtalho;
+    readonly ToolStripMenuItem itemAbrir = new ToolStripMenuItem(), itemAtalho = new ToolStripMenuItem("Atalho"),
+        itemTamanho = new ToolStripMenuItem("Tamanho");
     readonly HashSet<int> processos = new HashSet<int>();
+    readonly Dictionary<IntPtr, DateTime> fechando = new Dictionary<IntPtr, DateTime>();
     readonly System.Windows.Forms.Timer relogio = new System.Windows.Forms.Timer();
     readonly NotifyIcon bandeja = new NotifyIcon();
-    readonly Barra barra = new Barra();
-    IntPtr janela = IntPtr.Zero, recortada = IntPtr.Zero;
-    RECT recorte, inicioArraste;
-    bool abrindo, lancado;
-    DateTime inicioAbertura, ultimaBusca, ultimoLancamento;
+    readonly Painel painel = new Painel();
+    Atalho atalho;
+    IntPtr janela = IntPtr.Zero, nova = IntPtr.Zero, focoAnterior = IntPtr.Zero;
+    bool abrindo, lancado, fecharAoAbrir, paginaInteira;
+    bool trocando, descartarNova; // atualizar abre outra página e troca quando ela está pronta
+    DateTime inicioAbertura, ultimaBusca, ultimoLancamento, apareceu, inicioTroca, novaApareceu, soltarEm;
     string navegador;
+    int tamanho, ajuste;
+    int reserva; // segundos que o navegador fica pronto depois de fechar o widget; 0 desliga
+    const int ReservaPadrao = 600;
 
     public static void Iniciar(string script, string url, string pasta, bool silencioso)
     {
@@ -173,7 +304,7 @@ public class UsoClaude : Form
         using (var trava = new Mutex(true, "UsoClaude.Trava", out primeiro))
         using (var chamado = new EventWaitHandle(false, EventResetMode.AutoReset, "UsoClaude.Abrir"))
         {
-            // Já está rodando: só pede para a outra cópia abrir a janela.
+            // Já está rodando: só pede para a outra cópia abrir o widget.
             if (!primeiro) { chamado.Set(); return; }
 
             Application.EnableVisualStyles();
@@ -191,9 +322,12 @@ public class UsoClaude : Form
     {
         this.script = script;
         this.url = url;
+        this.pasta = pasta;
         perfil = Path.Combine(pasta, "navegador");
-        arquivoPosicao = Path.Combine(pasta, "posicao.txt");
         arquivoAtalho = Path.Combine(pasta, "atalho.txt");
+        tamanho = Math.Max(0, Math.Min(Tamanhos.Length - 1, LerNumeros("tamanho.txt", 1)[0]));
+        ajuste = LerNumeros("ajuste.txt", 0)[0];
+        reserva = LerNumeros("reserva.txt", ReservaPadrao)[0];
         CreateHandle(); // este Form nunca aparece; só recebe o atalho
 
         var inicio = new ToolStripMenuItem("Iniciar com o Windows");
@@ -204,17 +338,33 @@ public class UsoClaude : Form
         var menu = new ContextMenuStrip();
         itemAbrir.Click += delegate { Alternar(); };
         menu.Items.Add(itemAbrir);
+        menu.Items.Add("Atualizar", null, delegate { Atualizar(); });
+        menu.Items.Add("Abrir a página inteira", null, delegate { AbrirPagina(); });
+        menu.Items.Add(new ToolStripSeparator());
         foreach (var opcao in Atalhos)
         {
             var a = opcao;
             itemAtalho.DropDownItems.Add(a.Nome, null, delegate { TrocarAtalho(a); });
         }
         menu.Items.Add(itemAtalho);
-        var tamanho = new ToolStripMenuItem("Tamanho");
-        tamanho.DropDownItems.Add("Pequeno", null, delegate { MudarTamanho(380, 520); });
-        tamanho.DropDownItems.Add("Médio", null, delegate { MudarTamanho(LarguraPadrao, AlturaPadrao); });
-        tamanho.DropDownItems.Add("Grande", null, delegate { MudarTamanho(600, 780); });
-        menu.Items.Add(tamanho);
+        for (int i = 0; i < Tamanhos.Length; i++)
+        {
+            int n = i;
+            itemTamanho.DropDownItems.Add(NomesTamanho[i], null, delegate { MudarTamanho(n); });
+        }
+        ((ToolStripMenuItem)itemTamanho.DropDownItems[tamanho]).Checked = true;
+        menu.Items.Add(itemTamanho);
+        menu.Items.Add("Restaurar o corte", null, delegate { Ajustar(-ajuste); });
+        var rapido = new ToolStripMenuItem("Abrir mais rápido (usa mais memória)");
+        rapido.Checked = reserva > 0;
+        rapido.Click += delegate
+        {
+            reserva = reserva > 0 ? 0 : ReservaPadrao;
+            rapido.Checked = reserva > 0;
+            Gravar("reserva.txt", reserva.ToString());
+            if (!painel.Visible && !paginaInteira) soltarEm = DateTime.UtcNow.AddSeconds(reserva);
+        };
+        menu.Items.Add(rapido);
         menu.Items.Add(inicio);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sair", null, delegate { Sair(); });
@@ -224,16 +374,13 @@ public class UsoClaude : Form
         bandeja.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Alternar(); };
         bandeja.Visible = true;
 
-        barra.AoFechar = delegate { Fechar(Janelas()); };
-        barra.AoPegar = delegate { GetWindowRect(janela, out inicioArraste); };
-        barra.AoArrastar = delegate(Point d)
-        {
-            SetWindowPos(janela, IntPtr.Zero, inicioArraste.E + d.X, inicioArraste.C + d.Y, 0, 0, 0x1 | 0x4 | 0x10);
-            Emoldurar();
-        };
-        barra.AoSoltar = GuardarPosicao;
+        painel.ContextMenuStrip = menu;
+        painel.AoFechar = Fechar;
+        painel.AoAtualizar = Atualizar;
+        painel.AoAbrirPagina = AbrirPagina;
+        painel.AoAjustar = Ajustar;
+        painel.AoMover = GuardarPosicao;
 
-        relogio.Interval = 200;
         relogio.Tick += delegate { Acompanhar(); };
 
         var salvo = LerAtalho();
@@ -292,29 +439,58 @@ public class UsoClaude : Form
         base.WndProc(ref m);
     }
 
+    double Fator()
+    {
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96.0 * Tamanhos[tamanho];
+    }
+
     void Alternar()
     {
-        if (abrindo) Acompanhar(); // a janela pode ter aparecido agora há pouco
-        if (abrindo) return;
-        var abertas = Janelas();
-        if (abertas.Count == 0) { Abrir(); return; }
-        if (IsIconic(abertas[0])) { Mostrar(abertas[0]); return; }
-        Fechar(abertas);
+        if (painel.Visible || (paginaInteira && Janelas().Count > 0)) Fechar(); else Abrir();
     }
 
     void Abrir()
     {
-        if (abrindo) return;
-        var abertas = Janelas();
-        if (abertas.Count > 0) { Mostrar(abertas[0]); return; }
+        if (painel.Visible) return;
+        if (paginaInteira && Janelas().Count > 0) { SetForegroundWindow(janela); return; }
+        if (!paginaInteira && !abrindo && janela != IntPtr.Zero && IsWindow(janela))
+        {
+            // O navegador ainda está pronto: mostra na hora e atualiza por trás.
+            focoAnterior = GetForegroundWindow();
+            MostrarPainel();
+            if ((DateTime.UtcNow - apareceu).TotalSeconds > EsperaPagina) Espelhar();
+            if ((DateTime.UtcNow - apareceu).TotalSeconds > 20) Atualizar();
+            relogio.Interval = 50;
+            relogio.Start();
+            return;
+        }
+        // Na primeira vez é preciso entrar na conta, então abre a página de verdade.
+        bool primeiraVez = !File.Exists(Path.Combine(pasta, "pronto.txt")) && !File.Exists(Path.Combine(pasta, "posicao.txt"));
+        if (primeiraVez) Avisar("Entre na sua conta do Claude. Depois feche a janela e aperte " + (atalho ?? Atalhos[0]).Nome + ".");
+        ComecarAbertura(primeiraVez);
+    }
 
+    void ComecarAbertura(bool inteira)
+    {
         navegador = AcharNavegador();
         if (navegador == null) { Avisar("Não achei o Edge nem o Chrome neste PC."); return; }
 
-        abrindo = true;
-        lancado = false;
+        paginaInteira = inteira;
+        fecharAoAbrir = trocando = descartarNova = false;
+        nova = IntPtr.Zero;
+        painel.Atualizando = false;
+        focoAnterior = GetForegroundWindow();
+        painel.Limpar();
+        if (inteira) painel.Hide(); else MostrarPainel();
+
+        if (!abrindo)
+        {
+            abrindo = true;
+            lancado = false;
+            ultimaBusca = DateTime.MinValue;
+        }
         inicioAbertura = DateTime.UtcNow;
-        ultimaBusca = DateTime.MinValue;
+        relogio.Interval = 50;
         relogio.Start();
         Acompanhar();
     }
@@ -323,15 +499,20 @@ public class UsoClaude : Form
     {
         lancado = true;
         ultimoLancamento = DateTime.UtcNow;
-        var info = new ProcessStartInfo(navegador, string.Format(
-            "--app=\"{0}\" --user-data-dir=\"{1}\" --no-first-run --no-default-browser-check --window-size={2},{3}",
-            url, perfil, LarguraPadrao, AlturaPadrao));
+        var fator = Fator();
+        var tela = SystemInformation.VirtualScreen;
+        // As duas opções de "occluded" mantêm a página desenhada enquanto a janela fica fora da tela.
+        var info = new ProcessStartInfo(navegador, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "--app=\"{0}\" --user-data-dir=\"{1}\" --no-first-run --no-default-browser-check --window-size={2},{3} --window-position={4},{5}" +
+            " --force-device-scale-factor={6} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-extensions",
+            url, perfil, Largura, Altura, paginaInteira ? tela.X + 40 : tela.Right + 200, tela.Y + 40, fator));
         info.UseShellExecute = false;
         try { using (var p = Process.Start(info)) processos.Add(p.Id); }
         catch (Exception e)
         {
-            abrindo = false;
+            abrindo = trocando = false;
             relogio.Stop();
+            painel.Hide();
             Avisar("Não consegui abrir o navegador: " + e.Message);
         }
     }
@@ -340,94 +521,310 @@ public class UsoClaude : Form
     // sair antes de pedir, e pede de novo se o pedido sumiu junto com ele.
     void TentarLancar(DateTime agora)
     {
-        if ((agora - ultimaBusca).TotalSeconds < 0.5) return;
+        if (!lancado)
+        {
+            if (!AlgumVivo() || (agora - inicioAbertura).TotalSeconds > 4) Lancar();
+            return;
+        }
+        // Só procura se demorar: a busca é lenta e quase nunca é preciso.
+        if ((agora - ultimoLancamento).TotalSeconds < 1.5 || (agora - ultimaBusca).TotalSeconds < 0.5) return;
         ultimaBusca = agora;
         BuscarProcessos();
-        bool livre = processos.Count == 0;
-        if (!lancado) { if (livre || (agora - inicioAbertura).TotalSeconds > 4) Lancar(); }
-        else if (livre && (agora - ultimoLancamento).TotalSeconds > 2) Lancar();
+        if (processos.Count == 0 && (agora - ultimoLancamento).TotalSeconds > 2) Lancar();
     }
 
-    void Fechar(List<IntPtr> abertas)
+    bool AlgumVivo()
     {
-        GuardarPosicao();
-        barra.Hide();
-        foreach (var j in abertas) PostMessage(j, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+        foreach (int id in processos)
+            try { using (var p = Process.GetProcessById(id)) if (!p.HasExited) return true; }
+            catch (Exception) { } // já saiu
+        return false;
     }
 
-    void Mostrar(IntPtr j)
+    void Fechar()
     {
-        if (IsIconic(j)) ShowWindow(j, 9); // SW_RESTORE
-        SetForegroundWindow(j);
+        painel.Hide();
+        painel.Limpar();
+        if (paginaInteira) MarcarPronto();
+        else if (reserva > 0) { soltarEm = DateTime.UtcNow.AddSeconds(reserva); return; } // Acompanhar solta depois
+        Soltar();
     }
 
-    // Roda só enquanto a janela está abrindo ou aberta.
+    void Soltar()
+    {
+        if (abrindo && Janelas().Count == 0) { fecharAoAbrir = true; return; } // o navegador ainda vai aparecer
+        abrindo = false;
+        CancelarTroca();
+        FecharNavegador();
+    }
+
+    void CancelarTroca()
+    {
+        painel.Atualizando = false;
+        if (!trocando) return;
+        if (nova == IntPtr.Zero) { descartarNova = true; return; } // ainda vai aparecer
+        FecharUma(nova);
+        nova = IntPtr.Zero;
+        trocando = false;
+    }
+
+    void FecharUma(IntPtr j)
+    {
+        fechando[j] = DateTime.UtcNow;
+        PostMessage(j, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+    }
+
+    void FecharNavegador()
+    {
+        foreach (var j in Janelas()) FecharUma(j);
+        janela = IntPtr.Zero;
+    }
+
+    void Atualizar()
+    {
+        if (abrindo || trocando || paginaInteira || janela == IntPtr.Zero) return;
+        trocando = true;
+        descartarNova = false;
+        nova = IntPtr.Zero;
+        inicioTroca = DateTime.UtcNow;
+        focoAnterior = GetForegroundWindow();
+        painel.Atualizando = true;
+        relogio.Interval = 50;
+        relogio.Start();
+        Lancar();
+    }
+
+    // A página antiga fica na tela até a nova estar pronta.
+    void AcompanharTroca(List<IntPtr> abertas, DateTime agora)
+    {
+        if (nova == IntPtr.Zero)
+        {
+            foreach (var j in abertas) if (j != janela) nova = j;
+            if (nova == IntPtr.Zero)
+            {
+                if ((agora - inicioTroca).TotalSeconds > 15) { trocando = false; painel.Atualizando = false; }
+                return;
+            }
+            if (descartarNova) { FecharUma(nova); nova = IntPtr.Zero; trocando = false; return; }
+            novaApareceu = agora;
+            EsconderPagina(nova);
+            return;
+        }
+        if (!IsWindow(nova)) { nova = IntPtr.Zero; trocando = false; painel.Atualizando = false; return; }
+        if ((agora - novaApareceu).TotalSeconds < 2.5) return;
+        IntPtr velha = janela;
+        janela = nova;
+        apareceu = novaApareceu;
+        nova = IntPtr.Zero;
+        trocando = false;
+        painel.Atualizando = false;
+        if (painel.Visible) Espelhar();
+        FecharUma(velha);
+    }
+
+    void AbrirPagina()
+    {
+        if (abrindo || janela == IntPtr.Zero) { if (!abrindo || !painel.Visible) ComecarAbertura(true); return; }
+        CancelarTroca();
+        paginaInteira = true;
+        painel.Hide();
+        painel.Limpar();
+        MostrarPagina();
+    }
+
+    void MarcarPronto()
+    {
+        try { File.WriteAllText(Path.Combine(pasta, "pronto.txt"), ""); } catch (IOException) { }
+    }
+
+    const double EsperaPagina = 1.2; // segundos para a página montar o painel de uso
+
+    // Roda enquanto o widget está aberto ou o navegador está de reserva.
     void Acompanhar()
     {
         var abertas = Janelas();
+        var agora = DateTime.UtcNow;
 
         if (abrindo)
         {
             if (abertas.Count == 0)
             {
-                var agora = DateTime.UtcNow;
                 if ((agora - inicioAbertura).TotalSeconds > 30)
                 {
                     abrindo = false;
                     relogio.Stop();
-                    Avisar("O navegador demorou demais para abrir. Tente de novo.");
+                    bool esperando = painel.Visible || paginaInteira;
+                    painel.Hide();
+                    if (esperando && !fecharAoAbrir) Avisar("O navegador demorou demais para abrir. Tente de novo.");
                 }
+                else if (fecharAoAbrir && !lancado) { abrindo = false; relogio.Stop(); } // desistiu antes de pedir
                 else TentarLancar(agora);
                 return;
             }
             abrindo = false;
+            if (fecharAoAbrir) { FecharNavegador(); return; }
             janela = abertas[0];
-            barra.SeguirTema();
-            Posicionar(janela, LerPosicao());
-            SetForegroundWindow(janela);
+            apareceu = agora;
+            if (paginaInteira) MostrarPagina(); else EsconderPagina(janela);
+        }
+        if (trocando)
+        {
+            AcompanharTroca(abertas, agora);
+            abertas = Janelas();
+            if (trocando && abertas.Count == 0) return;
         }
 
-        if (abertas.Count == 0) { janela = IntPtr.Zero; barra.Hide(); relogio.Stop(); return; }
-        if (!abertas.Contains(janela)) janela = abertas[abertas.Count - 1];
-
-        // Vale também para a janela de login do Google, que senão abriria por baixo.
-        foreach (var j in abertas)
-            if ((GetWindowLong(j, -20) & 0x8) == 0)
-                SetWindowPos(j, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10); // TOPMOST, sem mover nem focar
-        Emoldurar();
-    }
-
-    // Esconde a barra do navegador recortando a janela para mostrar só a página.
-    void Emoldurar()
-    {
-        RECT w, p;
-        IntPtr pagina = AcharPagina(janela);
-        if (IsIconic(janela) || pagina == IntPtr.Zero || !GetWindowRect(janela, out w) || !GetWindowRect(pagina, out p)
-            || p.C <= w.C || p.D - p.E < 100 || p.B - p.C < 100)
+        if (abertas.Count == 0)
         {
-            barra.Hide();
+            if (paginaInteira && janela != IntPtr.Zero) MarcarPronto(); // fechou no X do navegador
+            janela = IntPtr.Zero;
+            painel.Hide();
+            painel.Limpar();
+            relogio.Stop();
+            return;
+        }
+        if (!abertas.Contains(janela) && !trocando) janela = abertas[abertas.Count - 1];
+
+        if (paginaInteira)
+        {
+            relogio.Interval = 200;
+            // Vale também para a janela de login do Google, que senão abriria por baixo.
+            foreach (var j in abertas)
+                if ((GetWindowLong(j, -20) & 0x8) == 0)
+                    SetWindowPos(j, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10); // TOPMOST, sem mover nem focar
             return;
         }
 
-        double escala = GetDpiForWindow(janela) / 96.0;
-        int diametro = (int)(24 * escala);
-        RECT novo, atual;
-        novo.E = p.E - w.E; novo.C = p.C - w.C; novo.D = p.D - w.E; novo.B = p.B - w.C;
-
-        // O navegador pode desfazer o recorte sozinho; nesse caso GetWindowRgnBox devolve 0.
-        if (recortada != janela || !novo.Equals(recorte) || GetWindowRgnBox(janela, out atual) == 0)
+        double segundos = (agora - apareceu).TotalSeconds;
+        DevolverFoco();
+        if (!painel.Visible)
         {
-            IntPtr forma = CreateRoundRectRgn(novo.E, novo.C - diametro, novo.D + 1, novo.B + 1, diametro, diametro);
-            IntPtr reto = CreateRectRgn(novo.E, novo.C, novo.D, novo.B);
-            CombineRgn(forma, forma, reto, 1); // só a parte de baixo fica arredondada
-            DeleteObject(reto);
-            if (SetWindowRgn(janela, forma, true) == 0) DeleteObject(forma);
-            recortada = janela;
-            recorte = novo;
+            if (agora > soltarEm) Soltar();
+            relogio.Interval = trocando || segundos < 4 || reserva == 0 ? 50 : 2000;
+            return;
         }
+        if (segundos > EsperaPagina) Espelhar();
+        relogio.Interval = trocando || segundos < 4 ? 50 : 500;
+    }
 
-        int altura = Math.Min(novo.C, (int)(28 * escala));
-        barra.Colocar(new Rectangle(p.E, p.C - altura, p.D - p.E, altura), diametro);
+    void Espelhar()
+    {
+        RECT util, p;
+        var canto = new Point(0, 0);
+        if (!ClientToScreen(janela, ref canto) || !GetClientRect(janela, out util)) return;
+        double fator = Fator();
+        Rectangle pagina;
+        IntPtr filha = AcharPagina(janela);
+        if (filha != IntPtr.Zero && GetWindowRect(filha, out p) && p.C > canto.Y)
+            pagina = Rectangle.FromLTRB(p.E - canto.X, p.C - canto.Y, p.D - canto.X, p.B - canto.Y);
+        else // alguns navegadores não expõem a página como janela; usa a altura da barra do Edge
+            pagina = new Rectangle(0, (int)(31 * fator), util.D, util.B - (int)(31 * fator));
+        painel.Espelhar(janela, pagina, ajuste);
+    }
+
+    // Tira a janela do navegador da tela, da barra de tarefas e do Alt+Tab, sem parar de desenhar.
+    void EsconderPagina(IntPtr j)
+    {
+        double fator = Fator();
+        var tela = SystemInformation.VirtualScreen;
+        ShowWindow(j, 0);
+        SetWindowLong(j, -20, (GetWindowLong(j, -20) | 0x80) & ~0x40000);
+        SetWindowPos(j, new IntPtr(1), tela.Right + 200, tela.Y + 40, (int)(Largura * fator), (int)(Altura * fator), 0x10);
+        ShowWindow(j, 4); // mostra sem ativar
+        DevolverFoco();
+    }
+
+    void MostrarPagina()
+    {
+        double fator = Fator();
+        ShowWindow(janela, 0);
+        SetWindowLong(janela, -20, (GetWindowLong(janela, -20) | 0x40000) & ~0x80);
+        var area = Screen.FromRectangle(painel.Bounds).WorkingArea;
+        int l = Math.Min((int)(Largura * fator), area.Width), a = Math.Min((int)(Altura * fator), area.Height);
+        int m = (int)(Margem * fator);
+        SetWindowPos(janela, new IntPtr(-1), Math.Max(area.X, area.Right - l - m), Math.Max(area.Y, area.Bottom - a - m), l, a, 0);
+        ShowWindow(janela, 5);
+        SetForegroundWindow(janela);
+    }
+
+    bool DoNavegador(IntPtr j)
+    {
+        uint pid;
+        GetWindowThreadProcessId(j, out pid);
+        return processos.Contains((int)pid);
+    }
+
+    // Sem isto, o que a pessoa digita iria para o navegador escondido.
+    void DevolverFoco()
+    {
+        IntPtr atual = GetForegroundWindow();
+        if (atual == IntPtr.Zero) return;
+        if (!DoNavegador(atual)) { focoAnterior = atual; return; }
+        IntPtr alvo = focoAnterior != IntPtr.Zero && IsWindow(focoAnterior) && !DoNavegador(focoAnterior) ? focoAnterior : GetShellWindow();
+        // O Windows só deixa mudar o foco quem recebeu a última entrada; esta é uma entrada vazia.
+        SendInput(1, new Entrada[1], Marshal.SizeOf(typeof(Entrada)));
+        SetForegroundWindow(alvo);
+    }
+
+    void MostrarPainel()
+    {
+        painel.Preparar(Fator());
+        var t = painel.Size;
+        var n = LerNumeros("lugar.txt");
+        if (n.Length == 2)
+        {
+            var salvo = new Rectangle(n[0], n[1], t.Width, t.Height);
+            foreach (var tela in Screen.AllScreens)
+            {
+                var visivel = Rectangle.Intersect(tela.WorkingArea, salvo);
+                if (visivel.Width >= 120 && visivel.Height >= 40) { painel.Location = salvo.Location; painel.Show(); return; }
+            }
+        }
+        var area = Screen.PrimaryScreen.WorkingArea;
+        int m = (int)(Margem * Fator());
+        painel.Location = new Point(area.Right - t.Width - m, area.Bottom - t.Height - m);
+        painel.Show();
+    }
+
+    void GuardarPosicao() { Gravar("lugar.txt", painel.Left + "," + painel.Top); }
+
+    // Mantém o canto de baixo, à direita, no mesmo lugar. O navegador reabre para o texto ficar nítido.
+    void MudarTamanho(int novo)
+    {
+        ((ToolStripMenuItem)itemTamanho.DropDownItems[tamanho]).Checked = false;
+        tamanho = novo;
+        ((ToolStripMenuItem)itemTamanho.DropDownItems[tamanho]).Checked = true;
+        Gravar("tamanho.txt", novo.ToString());
+        var n = LerNumeros("lugar.txt");
+        if (n.Length == 2 && painel.Width > 0)
+        {
+            var t = Painel.Tamanho(Fator());
+            Gravar("lugar.txt", (n[0] + painel.Width - t.Width) + "," + (n[1] + painel.Height - t.Height));
+        }
+        // A escala é do navegador inteiro, então ele precisa reiniciar.
+        bool visivel = painel.Visible;
+        if (paginaInteira || (!visivel && janela == IntPtr.Zero)) return;
+        CancelarTroca();
+        FecharNavegador();
+        if (visivel) { painel.Hide(); ComecarAbertura(false); }
+    }
+
+    void Ajustar(int quanto)
+    {
+        ajuste = Math.Max(-230, Math.Min(150, ajuste + quanto));
+        Gravar("ajuste.txt", ajuste.ToString());
+        if (painel.Visible && janela != IntPtr.Zero && !abrindo) Espelhar();
+    }
+
+    int[] LerNumeros(string arquivo, params int[] padrao)
+    {
+        try { return Array.ConvertAll(File.ReadAllText(Path.Combine(pasta, arquivo)).Split(','), int.Parse); }
+        catch (Exception) { return padrao; } // ainda não existe, ou está estragado
+    }
+
+    void Gravar(string arquivo, string texto)
+    {
+        try { File.WriteAllText(Path.Combine(pasta, arquivo), texto); } catch (IOException) { }
     }
 
     static IntPtr AcharPagina(IntPtr j)
@@ -449,20 +846,6 @@ public class UsoClaude : Form
         return maior;
     }
 
-    // Mantém o canto de baixo, à direita, no mesmo lugar.
-    void MudarTamanho(int largura, int altura)
-    {
-        GuardarPosicao();
-        var r = LerPosicao();
-        double escala;
-        using (var g = Graphics.FromHwnd(IntPtr.Zero)) escala = g.DpiX / 96.0;
-        var area = Screen.FromRectangle(r).WorkingArea;
-        int l = Math.Min((int)(largura * escala), area.Width), a = Math.Min((int)(altura * escala), area.Height);
-        r = new Rectangle(Math.Max(area.X, r.Right - l), Math.Max(area.Y, r.Bottom - a), l, a);
-        GravarPosicao(r);
-        if (janela != IntPtr.Zero) Posicionar(janela, r);
-    }
-
     List<IntPtr> Janelas()
     {
         var achadas = new List<IntPtr>();
@@ -470,8 +853,10 @@ public class UsoClaude : Form
         EnumWindows(delegate(IntPtr j, IntPtr nada)
         {
             uint pid;
+            DateTime pedido;
             GetWindowThreadProcessId(j, out pid);
             if (!processos.Contains((int)pid) || !IsWindowVisible(j) || GetWindow(j, 4) != IntPtr.Zero) return true;
+            if (fechando.TryGetValue(j, out pedido) && (DateTime.UtcNow - pedido).TotalSeconds < 5) return true; // já está saindo
             var classe = new StringBuilder(64);
             GetClassName(j, classe, classe.Capacity);
             if (classe.ToString().StartsWith("Chrome_WidgetWin_") && GetWindowTextLength(j) > 0) achadas.Add(j);
@@ -498,48 +883,6 @@ public class UsoClaude : Form
                 }
         }
         catch (ManagementException) { }
-    }
-
-    void Posicionar(IntPtr j, Rectangle r)
-    {
-        // Duas vezes: ao mudar para um monitor com outra escala, o Windows redimensiona na primeira.
-        for (int i = 0; i < 2; i++) SetWindowPos(j, new IntPtr(-1), r.X, r.Y, r.Width, r.Height, 0x40);
-    }
-
-    Rectangle LerPosicao()
-    {
-        try
-        {
-            var n = Array.ConvertAll(File.ReadAllText(arquivoPosicao).Split(','), int.Parse);
-            var salvo = new Rectangle(n[0], n[1], n[2], n[3]);
-            foreach (var tela in Screen.AllScreens)
-            {
-                var visivel = Rectangle.Intersect(tela.WorkingArea, salvo);
-                if (visivel.Width >= 120 && visivel.Height >= 80) return salvo;
-            }
-        }
-        catch (Exception) { } // primeira vez, ou arquivo estragado: usa o canto da tela
-
-        double escala;
-        using (var g = Graphics.FromHwnd(IntPtr.Zero)) escala = g.DpiX / 96.0;
-        var area = Screen.PrimaryScreen.WorkingArea;
-        int m = (int)(Margem * escala);
-        int l = Math.Min((int)(LarguraPadrao * escala), area.Width - 2 * m);
-        int a = Math.Min((int)(AlturaPadrao * escala), area.Height - 2 * m);
-        return new Rectangle(area.Right - l - m, area.Bottom - a - m, l, a);
-    }
-
-    void GuardarPosicao()
-    {
-        RECT r;
-        if (janela == IntPtr.Zero || IsIconic(janela) || IsZoomed(janela) || !GetWindowRect(janela, out r)) return;
-        GravarPosicao(Rectangle.FromLTRB(r.E, r.C, r.D, r.B));
-    }
-
-    void GravarPosicao(Rectangle r)
-    {
-        try { File.WriteAllText(arquivoPosicao, string.Join(",", new[] { r.X, r.Y, r.Width, r.Height })); }
-        catch (IOException) { }
     }
 
     static string AcharNavegador()
@@ -572,7 +915,11 @@ public class UsoClaude : Form
 
     void Sair()
     {
-        Fechar(Janelas());
+        painel.Hide();
+        FecharNavegador();
+        if (abrindo || trocando) // ainda ia aparecer uma janela, que ficaria perdida fora da tela
+            foreach (int id in processos)
+                try { using (var p = Process.GetProcessById(id)) p.Kill(); } catch (Exception) { }
         relogio.Stop();
         UnregisterHotKey(Handle, 1);
         bandeja.Visible = false;
@@ -599,29 +946,28 @@ public class UsoClaude : Form
         return Icon.FromHandle(bmp.GetHicon());
     }
 
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int E, C, D, B; } // esquerda, cima, direita, baixo
     delegate bool EnumProc(IntPtr j, IntPtr p);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr j, EnumProc f, IntPtr p);
-    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr j);
-    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr j, IntPtr forma, bool redesenhar);
-    [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr j, out RECT r);
-    [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int e, int c, int d, int b, int l, int a);
-    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int e, int c, int d, int b);
-    [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr destino, IntPtr a, IntPtr b, int modo);
-    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr j, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr j);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr j);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr j);
-    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr j);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr j, uint tipo);
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr j);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr j, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr j, int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr j, int i, int v);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr j, out RECT r);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr j, out RECT r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr j, ref Point p);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr j, IntPtr depois, int x, int y, int l, int a, uint opcoes);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr j, int modo);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr j);
+    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int X, Y, Dados, Opcoes, Hora; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Entrada { public int Tipo; public Mouse Mouse; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, Entrada[] entradas, int tamanho);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr j, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr j, int id, int mod, int tecla);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr j, int id);
