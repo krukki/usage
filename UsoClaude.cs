@@ -313,6 +313,7 @@ public class UsoClaude : Form
         using (var despedida = new EventWaitHandle(false, EventResetMode.AutoReset, "UsoClaude.Sair"))
         {
             // Já está rodando: só pede para a outra cópia abrir o widget.
+            File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " main primeiro=" + primeiro + ";");
             if (!primeiro) { chamado.Set(); return; }
 
             Application.EnableVisualStyles();
@@ -324,6 +325,7 @@ public class UsoClaude : Form
                 delegate { app.BeginInvoke(new Action(app.Sair)); }, null, -1, true);
             if (!silencioso) app.BeginInvoke(new Action(app.Abrir));
             Application.Run();
+            File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " fim;");
             espera.Unregister(null);
             esperaSair.Unregister(null);
             GC.KeepAlive(trava);
@@ -939,6 +941,7 @@ public class UsoClaude : Form
 
     void Sair()
     {
+        Rastro("sair " + Environment.StackTrace.Replace("\r\n", "<"));
         painel.Hide();
         FecharNavegador();
         if (abrindo || trocando) // ainda ia aparecer uma janela, que ficaria perdida fora da tela

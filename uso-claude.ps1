@@ -62,13 +62,18 @@ function FecharVersaoPowerShell {
     }
 }
 
+function Rastro($t) { [IO.File]::AppendAllText((Join-Path $Pasta 'rastro.txt'), "$(Get-Date -Format 'ss.fff') PS $t;") }
 if (-not $SemExe) {
     try {
+        Rastro 'inicio'
         Montar
+        Rastro 'montou'
         FecharVersaoPowerShell
+        Rastro 'fechou antiga'
         $opcoes = "-Url `"$Url`" -Pasta `"$Pasta`""
         if ($Silencioso) { $opcoes += ' -Silencioso' }
         Start-Process $exe -ArgumentList $opcoes -WorkingDirectory $env:USERPROFILE
+        Rastro 'pediu'
         exit 0
     } catch {
         $_ | Out-String | Set-Content $erro -Encoding UTF8

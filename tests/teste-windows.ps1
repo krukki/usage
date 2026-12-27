@@ -304,6 +304,9 @@ try {
 
     Write-Host "::notice::$($Partes -join '+'): $script:total conferências OK. $($medidas -join '; ')"
 } catch {
+    $rastro = Get-Content (Join-Path $pasta 'rastro.txt') -ErrorAction SilentlyContinue
+    $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-3) } -MaxEvents 5 -ErrorAction SilentlyContinue).Message -replace '\s+', ' ' -join ' || '
+    Write-Host "::error::RASTRO $(Get-Date -Format 'ss.fff') $rastro EVENTOS $eventos"
     [T]::Foto((Join-Path $saida 'falha.png'))
     $r = Lugar (Painel); $pg = Lugar (Pagina)
     $vistas = (10, 20, 100, 216, 300 | ForEach-Object { $x = $_; 18, 50, 110, 150, 240 | ForEach-Object { "$x/$_=" + [T]::Cor($r.E + $x, $r.C + $_) } }) -join ' '
