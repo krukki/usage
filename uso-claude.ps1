@@ -611,7 +611,7 @@ public class UsoClaude : Form
             return;
         }
         if (!IsWindow(nova)) { nova = IntPtr.Zero; trocando = false; painel.Atualizando = false; return; }
-        if ((agora - novaApareceu).TotalSeconds < 2.5) { DevolverFoco(); return; }
+        if ((agora - novaApareceu).TotalSeconds < 2.5) return;
         IntPtr velha = janela;
         janela = nova;
         apareceu = novaApareceu;
@@ -696,7 +696,7 @@ public class UsoClaude : Form
         }
 
         double segundos = (agora - apareceu).TotalSeconds;
-        if (segundos < 4) DevolverFoco();
+        DevolverFoco();
         if (!painel.Visible)
         {
             if (agora > soltarEm) Soltar();
@@ -758,12 +758,12 @@ public class UsoClaude : Form
     void DevolverFoco()
     {
         IntPtr atual = GetForegroundWindow();
-        if (atual == IntPtr.Zero || !DoNavegador(atual)) return;
+        if (atual == IntPtr.Zero) return;
+        if (!DoNavegador(atual)) { focoAnterior = atual; return; }
         IntPtr alvo = focoAnterior != IntPtr.Zero && IsWindow(focoAnterior) && !DoNavegador(focoAnterior) ? focoAnterior : GetShellWindow();
-        uint nada, dono = GetWindowThreadProcessId(atual, out nada), eu = GetCurrentThreadId();
-        AttachThreadInput(eu, dono, true);
+        // O Windows só deixa mudar o foco quem recebeu a última entrada; esta é uma entrada vazia.
+        SendInput(1, new Entrada[1], Marshal.SizeOf(typeof(Entrada)));
         SetForegroundWindow(alvo);
-        AttachThreadInput(eu, dono, false);
     }
 
     void MostrarPainel()
@@ -965,8 +965,9 @@ public class UsoClaude : Form
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr j);
-    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool ligar);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int X, Y, Dados, Opcoes, Hora; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Entrada { public int Tipo; public Mouse Mouse; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, Entrada[] entradas, int tamanho);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr j, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr j, int id, int mod, int tecla);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr j, int id);
