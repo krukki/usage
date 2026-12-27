@@ -4,6 +4,9 @@ $raiz = Split-Path $PSScriptRoot
 $pasta = Join-Path $env:TEMP ('UsoClaudeTeste' + (Get-Random))
 $saida = Join-Path $raiz 'saida-teste'
 New-Item -ItemType Directory -Force $saida | Out-Null
+$app = $pasta + '-programa'
+New-Item -ItemType Directory -Force $app | Out-Null
+Copy-Item (Join-Path $raiz 'uso-claude.*') $app
 
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Text;
@@ -78,7 +81,9 @@ function Janela { [T]::Achar('Teste de uso') }
 function Aberta { (Janela) -ne [IntPtr]::Zero }
 function Iniciar {
     $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri + '#settings/usage'
-    & (Join-Path $raiz 'uso-claude.cmd') -Url $pagina -Pasta $pasta
+    Push-Location $app # como nos dois cliques: começa dentro da pasta
+    & (Join-Path $app 'uso-claude.cmd') -Url $pagina -Pasta $pasta
+    Pop-Location
 }
 
 try {
@@ -182,6 +187,10 @@ try {
     Conferir 'Alt+Q deixa de valer' (Aberta)
     [T]::Atalho([byte[]](0x78))
     Esperar 'F9 fecha' { -not (Aberta) }
+
+    Conferir 'continua rodando' ([bool](Programa))
+    Remove-Item $app -Recurse -Force
+    Conferir 'dá para apagar a pasta com ele rodando' (-not (Test-Path $app))
 
     Write-Host "::notice::$script:total conferências OK. Fechado: $gasto"
 } catch {

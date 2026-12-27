@@ -9,6 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Pasta | Out-Null
+# Sem isto, o Windows não deixa apagar nem mover a pasta do programa enquanto ele roda.
+[Environment]::CurrentDirectory = $env:USERPROFILE
 
 $codigo = @'
 using System;
