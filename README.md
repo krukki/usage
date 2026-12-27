@@ -27,7 +27,7 @@ No widget:
 - Abre `claude.ai/new#settings/usage` no Edge (ou no Chrome, se não houver Edge), num perfil separado e fora da tela. O Windows espelha no widget só o pedaço das barras, o mesmo recurso das miniaturas da barra de tarefas.
 - Não lê a página, a senha, os cookies nem os números. Os [termos da Anthropic](https://www.anthropic.com/legal/consumer-terms) não permitem acesso automatizado ao Claude sem chave de API ou autorização.
 - Não atualiza sozinho em intervalos. A página recarrega quando você abre o widget ou clica em atualizar.
-- Ao fechar o widget, o navegador sai da memória.
+- Depois de fechar o widget, o navegador fica pronto por 10 minutos para reabrir na hora, e então sai da memória. Para ele sair logo, desmarque **Abrir mais rápido** no menu.
 - Não aparece por cima de jogos em tela cheia exclusiva.
 
 ## Remover

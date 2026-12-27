@@ -24,6 +24,7 @@ public static class T {
     [DllImport("user32.dll")] static extern void keybd_event(byte t, byte s, uint o, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr j);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr j);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr j, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     public static IntPtr Achar(string titulo) {
@@ -86,6 +87,16 @@ function Navegador { Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
 function Lugar([IntPtr]$j) { $r = New-Object T+R; [T]::GetWindowRect($j, [ref]$r) | Out-Null; $r }
 # Azul da página de teste no lugar certo do widget
 function Espelhando { $r = Lugar (Painel); [T]::Cor($r.E + 20, $r.C + 110) -eq '42,125,225' }
+function Encerrar {
+    Programa | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Navegador | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Esperar 'programa encerrado' { -not (Programa) -and -not (Navegador) }
+}
+function Cronometrar([scriptblock]$condicao) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $condicao)) { if ($c.Elapsed.TotalSeconds -gt 30) { throw 'Falhou: demorou mais de 30 s' }; Start-Sleep -Milliseconds 20 }
+    '{0:N1} s' -f $c.Elapsed.TotalSeconds
+}
 function Iniciar {
     $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri + '#settings/usage'
     Push-Location $app # como nos dois cliques: começa dentro da pasta
@@ -96,6 +107,7 @@ function Iniciar {
 try {
     New-Item -ItemType Directory -Force $pasta | Out-Null
     Set-Content (Join-Path $pasta 'pronto.txt') '' # como quem já entrou na conta
+    Set-Content (Join-Path $pasta 'reserva.txt') '0' # primeiro sem deixar o navegador pronto
 
     $bloco = Start-Process notepad -WindowStyle Maximized -PassThru
     Esperar 'outro programa maximizado aberto' { $bloco.Refresh(); $bloco.MainWindowHandle -ne 0 }
@@ -133,12 +145,16 @@ try {
     AltQ
     Esperar 'Alt+Q abre de dentro de outro programa' { Aberta } 5
     Conferir 'volta no lugar onde foi deixado' ((Lugar (Painel)).E -eq $n.E -and (Lugar (Painel)).C -eq $n.C)
-    Esperar 'com as barras' { Espelhando } 30
+    $doZero = Cronometrar { Espelhando }
 
     # Botões: atualizar, página inteira, fechar
     [T]::Clicar($n.D - 85, $n.C + 18)
-    Esperar 'atualizar limpa' { -not (Espelhando) } 5
-    Esperar 'e traz as barras de novo' { Espelhando } 30
+    $antiga = Pagina
+    $piscou = 0
+    Esperar 'atualizar troca a página' { if (-not (Espelhando)) { $script:piscou++ }; (Pagina) -ne $antiga -and -not [T]::IsWindow($antiga) } 20
+    Start-Sleep 1
+    Conferir "sem piscar ($script:piscou)" ((Espelhando) -and -not $script:piscou)
+    Conferir 'e sem tirar o foco' ([T]::GetForegroundWindow() -eq $bloco.MainWindowHandle)
     [T]::Clicar($n.D - 53, $n.C + 18)
     Esperar 'a página inteira aparece na tela' { (Lugar (Pagina)).D -le $area.Right -and -not (Aberta) } 10
     [T]::PostMessage((Pagina), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
@@ -175,9 +191,30 @@ try {
     $gasto = 'fechado {0:N0} MB (privada {1:N0} MB), CPU {2:N0} ms em 10 s; aberto com página de teste {3:N0} MB' -f `
         ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu), $aberto
 
+    # Navegador de reserva: reabre na hora e sai da memória depois do prazo
+    Encerrar
+    Set-Content (Join-Path $pasta 'reserva.txt') '12'
+    Iniciar
+    Esperar 'abre com reserva' { (Aberta) -and (Espelhando) } 60
+    Start-Sleep 3
+    AltQ
+    Esperar 'fecha e deixa pronto' { -not (Aberta) } 5
+    Start-Sleep 5
+    Conferir 'o navegador fica de reserva, fora da tela' ((Lugar (Pagina)).E -ge [Windows.Forms.SystemInformation]::VirtualScreen.Right)
+    AltQ
+    $comReserva = Cronometrar { Espelhando }
+    foreach ($vez in 1..4) { AltQ; Start-Sleep -Milliseconds 250 }
+    Esperar 'aguenta apertar várias vezes' { (Aberta) -and (Espelhando) } 10
+    AltQ
+    Esperar 'fecha' { -not (Aberta) } 5
+    Start-Sleep 6
+    Conferir 'ainda pronto antes do prazo' ([bool](Navegador))
+    Esperar 'e sai da memória depois do prazo' { -not (Navegador) } 25
+    AltQ
+    Esperar 'e abre de novo depois disso' { (Aberta) -and (Espelhando) } 30
+
     # Outro atalho e outro tamanho, escolhidos antes; e primeira vez, sem login
-    Stop-Process -Id $p.Id -Force
-    Esperar 'programa encerrado' { -not (Programa) }
+    Encerrar
     Set-Content (Join-Path $pasta 'atalho.txt') 'F9'
     Set-Content (Join-Path $pasta 'tamanho.txt') '2'
     Remove-Item (Join-Path $pasta 'pronto.txt'), (Join-Path $pasta 'lugar.txt')
@@ -190,14 +227,14 @@ try {
     [T]::Atalho([byte[]](0x78))
     Esperar 'F9 abre o widget' { Aberta } 5
     $g = Lugar (Painel)
-    Conferir "tamanho grande ($($g.D - $g.E) x $($g.B - $g.C))" (($g.D - $g.E) -eq 472 -and ($g.B - $g.C) -eq 323)
+    Conferir "tamanho grande ($($g.D - $g.E) x $($g.B - $g.C))" (($g.D - $g.E) -eq 492 -and ($g.B - $g.C) -eq 323)
     Esperar 'corte certo no tamanho grande' {
         [T]::Cor($g.E + 22, $g.C + 138) -eq '42,125,225' -and [T]::Cor($g.E + 11, $g.C + 138) -eq '48,48,48' } 30
 
     Remove-Item $app -Recurse -Force
     Conferir 'dá para apagar a pasta com ele rodando' ((Programa) -and -not (Test-Path $app))
 
-    Write-Host "::notice::$script:total conferências OK. Memória: $gasto"
+    Write-Host "::notice::$script:total conferências OK. Do zero: $doZero; com reserva: $comReserva. Memória: $gasto"
 } catch {
     [T]::Foto((Join-Path $saida 'falha.png'))
     $r = Lugar (Painel); $pg = Lugar (Pagina)
