@@ -312,9 +312,9 @@ public class UsoClaude : Form
         using (var chamado = new EventWaitHandle(false, EventResetMode.AutoReset, "UsoClaude.Abrir"))
         using (var despedida = new EventWaitHandle(false, EventResetMode.AutoReset, "UsoClaude.Sair"))
         {
-            // Já está rodando: só pede para a outra cópia abrir o widget.
-            File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " main primeiro=" + primeiro + ";");
-            if (!primeiro) { chamado.Set(); return; }
+            // Já está rodando: só pede para a outra cópia abrir o widget, a não ser que o Windows
+            // tenha aberto esta sozinho, ao ligar.
+            if (!primeiro) { if (!silencioso) chamado.Set(); return; }
 
             Application.EnableVisualStyles();
             var app = new UsoClaude(script, url, pasta);
@@ -325,7 +325,6 @@ public class UsoClaude : Form
                 delegate { app.BeginInvoke(new Action(app.Sair)); }, null, -1, true);
             if (!silencioso) app.BeginInvoke(new Action(app.Abrir));
             Application.Run();
-            File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " fim;");
             espera.Unregister(null);
             esperaSair.Unregister(null);
             GC.KeepAlive(trava);
@@ -449,15 +448,8 @@ public class UsoClaude : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312) { Rastro("atalho"); Alternar(); } // WM_HOTKEY
+        if (m.Msg == 0x0312) Alternar(); // WM_HOTKEY
         base.WndProc(ref m);
-    }
-
-    // TEMPORÁRIO: investigação do atalho perdido
-    void Rastro(string oQue)
-    {
-        File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " " + oQue + " vis=" + painel.Visible
-            + " abrindo=" + abrindo + " janela=" + janela + " foco=" + GetForegroundWindow() + ";");
     }
 
     double Fator()
@@ -472,7 +464,6 @@ public class UsoClaude : Form
 
     void Abrir()
     {
-        Rastro("abrir");
         if (painel.Visible) return;
         if (paginaInteira && Janelas().Count > 0) { SetForegroundWindow(janela); return; }
         if (!paginaInteira && !abrindo && janela != IntPtr.Zero && IsWindow(janela))
@@ -565,7 +556,6 @@ public class UsoClaude : Form
 
     void Fechar()
     {
-        Rastro("fechar");
         painel.Hide();
         painel.Limpar();
         if (paginaInteira) MarcarPronto();
@@ -688,7 +678,6 @@ public class UsoClaude : Form
             if (fecharAoAbrir) { FecharNavegador(); return; }
             janela = abertas[0];
             apareceu = agora;
-            Rastro("apareceu");
             if (paginaInteira) MostrarPagina(); else EsconderPagina(janela);
         }
         if (trocando)
@@ -784,7 +773,6 @@ public class UsoClaude : Form
         IntPtr atual = GetForegroundWindow();
         if (atual == IntPtr.Zero) return;
         if (!DoNavegador(atual)) { focoAnterior = atual; return; }
-        Rastro("devolve");
         IntPtr alvo = focoAnterior != IntPtr.Zero && IsWindow(focoAnterior) && !DoNavegador(focoAnterior) ? focoAnterior : GetShellWindow();
         // O Windows só deixa mudar o foco quem recebeu a última entrada; esta é uma entrada vazia.
         SendInput(1, new Entrada[1], Marshal.SizeOf(typeof(Entrada)));
@@ -941,7 +929,6 @@ public class UsoClaude : Form
 
     void Sair()
     {
-        Rastro("sair " + Environment.StackTrace.Replace("\r\n", "<"));
         painel.Hide();
         FecharNavegador();
         if (abrindo || trocando) // ainda ia aparecer uma janela, que ficaria perdida fora da tela

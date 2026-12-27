@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        parte: [corrida]
-        copia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        parte: [uso, memoria, versoes]
+        copia: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Abrir, fechar e posicionar a janela

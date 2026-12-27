@@ -1,6 +1,6 @@
 ﻿# Teste de ponta a ponta num Windows com área de trabalho. Usa uma página local, nunca o claude.ai.
 # As partes não dependem umas das outras e rodam em máquinas separadas, ao mesmo tempo.
-param([ValidateSet('uso', 'memoria', 'versoes', 'corrida')][string[]]$Partes = @('uso', 'memoria', 'versoes'))
+param([ValidateSet('uso', 'memoria', 'versoes')][string[]]$Partes = @('uso', 'memoria', 'versoes'))
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $pasta = Join-Path $env:TEMP ('UsoClaudeTeste' + (Get-Random))
@@ -121,9 +121,6 @@ try {
     Set-Content (Join-Path $pasta 'pronto.txt') '' # como quem já entrou na conta
     Set-Content (Join-Path $pasta 'reserva.txt') '0' # primeiro sem deixar o navegador pronto
 
-    if (-not (Test-Path $inicio)) { New-Item $inicio -Force | Out-Null }
-    Set-ItemProperty $inicio UsoClaude 'powershell.exe versao antiga'
-
     $bloco = Start-Process notepad -WindowStyle Maximized -PassThru
     Esperar 'outro programa maximizado aberto' { $bloco.Refresh(); $bloco.MainWindowHandle -ne 0 }
     [T]::SetForegroundWindow($bloco.MainWindowHandle) | Out-Null
@@ -131,6 +128,8 @@ try {
     $medidas = @()
 
     if ($Partes -contains 'uso') {
+    if (-not (Test-Path $inicio)) { New-Item $inicio -Force | Out-Null }
+    Set-ItemProperty $inicio UsoClaude 'powershell.exe versao antiga'
     Iniciar
     Esperar 'o widget aparece ao iniciar pelo .cmd' { Aberta } 60
     Esperar 'as barras aparecem no lugar certo' { Espelhando } 60
@@ -138,6 +137,8 @@ try {
     Esperar 'sem PowerShell na memória' { -not (ProgramaPS) } 10
     $liga = (Get-ItemProperty $inicio).UsoClaude
     Conferir "o início com o Windows passa para o .exe ($liga)" ($liga -eq "`"$pasta\UsoClaude.exe`" -Silencioso")
+    # O Windows desta máquina acabou de ligar e pode rodar isto no meio do teste
+    Remove-ItemProperty $inicio UsoClaude
     Start-Sleep 1
     $j = Painel; $r = Lugar $j
     [T]::Foto((Join-Path $saida 'widget.png'))
@@ -186,6 +187,10 @@ try {
     [T]::Clicar($n.D - 21, $n.C + 18)
     Esperar 'o X fecha' { -not (Aberta) } 5
 
+    Start-Process (Join-Path $pasta 'UsoClaude.exe') "-Silencioso -Pasta `"$pasta`"" -Wait
+    Start-Sleep 1
+    Conferir 'a abertura silenciosa do Windows não mostra o widget' (-not (Aberta))
+
     foreach ($vez in 1..5) {
         AltQ
         Esperar "reabre logo em seguida ($vez)" { Aberta } 5
@@ -195,25 +200,6 @@ try {
     }
     Esperar 'não sobra navegador aberto' { -not (Navegador) } 30
     Encerrar
-    }
-
-    if ($Partes -contains 'corrida') {
-    # Alt+Q bem na hora em que as barras aparecem, com o navegador novo e com o já usado
-    $falhas = @()
-    foreach ($vez in 1..6) {
-        Remove-Item (Join-Path $pasta 'rastro.txt') -ErrorAction SilentlyContinue
-        if ($vez % 2) { Remove-Item (Join-Path $pasta 'navegador') -Recurse -Force -ErrorAction SilentlyContinue }
-        Iniciar
-        Esperar "aparece ($vez)" { (Aberta) -and (Espelhando) } 60
-        $t = Get-Date -Format 'ss.fff'
-        $f = [T]::Quem([T]::GetForegroundWindow())
-        AltQ
-        Start-Sleep 2
-        if (Aberta) { $falhas += "vez $vez em ${t}, foco ${f}: $(Get-Content (Join-Path $pasta 'rastro.txt'))" }
-        Encerrar
-        Start-Sleep 1
-    }
-    if ($falhas) { throw ($falhas -join ' ### ') }
     }
 
     if ($Partes -contains 'memoria') {
@@ -304,9 +290,6 @@ try {
 
     Write-Host "::notice::$($Partes -join '+'): $script:total conferências OK. $($medidas -join '; ')"
 } catch {
-    $rastro = Get-Content (Join-Path $pasta 'rastro.txt') -ErrorAction SilentlyContinue
-    $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-3) } -MaxEvents 5 -ErrorAction SilentlyContinue).Message -replace '\s+', ' ' -join ' || '
-    Write-Host "::error::RASTRO $(Get-Date -Format 'ss.fff') $rastro EVENTOS $eventos"
     [T]::Foto((Join-Path $saida 'falha.png'))
     $r = Lugar (Painel); $pg = Lugar (Pagina)
     $vistas = (10, 20, 100, 216, 300 | ForEach-Object { $x = $_; 18, 50, 110, 150, 240 | ForEach-Object { "$x/$_=" + [T]::Cor($r.E + $x, $r.C + $_) } }) -join ' '
