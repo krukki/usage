@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         parte: [uso, memoria, versoes]
-        copia: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Abrir, fechar e posicionar a janela
@@ -21,5 +20,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: capturas-${{ matrix.parte }}-${{ matrix.copia }}
+          name: capturas-${{ matrix.parte }}
           path: saida-teste
