@@ -1,0 +1,20 @@
+name: Teste no Windows
+on:
+  pull_request:
+    paths: ['uso-claude.*', 'tests/**', '.github/workflows/teste-windows.yml']
+permissions:
+  contents: read
+jobs:
+  janela:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Abrir, fechar e posicionar a janela
+        shell: powershell
+        run: ./tests/teste-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas
+          path: saida-teste
