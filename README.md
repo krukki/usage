@@ -10,7 +10,7 @@ Mostra a página oficial de uso do Claude numa janelinha que fica por cima de qu
 2. Dê dois cliques em `uso-claude.cmd`. Se o Windows avisar que o arquivo veio da internet, clique em **Mais informações > Executar assim mesmo**.
 3. Entre na sua conta do Claude na janela que abrir. É só na primeira vez.
 
-Clique com o botão direito no ícone perto do relógio para **Iniciar com o Windows** ou **Sair**. A janela volta sempre no lugar e no tamanho em que você a deixou.
+Clique com o botão direito no ícone perto do relógio para **Iniciar com o Windows** ou **Sair**. Para mudar de lugar, arraste a barrinha de cima. Para mudar o tamanho, use **Tamanho** no mesmo ícone. A janela volta sempre onde você a deixou.
 
 ## O que ele faz e o que não faz
 

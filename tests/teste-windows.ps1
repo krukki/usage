@@ -36,6 +36,23 @@ public static class T {
         Array.Reverse(t);
         foreach (byte k in t) keybd_event(k, 0, 2, UIntPtr.Zero);
     }
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr j, out uint pid);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint o, int x, int y, uint d, UIntPtr e);
+    public static uint Dono(int x, int y) { uint pid; GetWindowThreadProcessId(NoPonto(x, y), out pid); return pid; }
+    public static string Cor(int x, int y) {
+        using (var bmp = new Bitmap(1, 1)) {
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, new Size(1, 1));
+            var c = bmp.GetPixel(0, 0); return c.R + "," + c.G + "," + c.B;
+        }
+    }
+    static void Pausa() { System.Threading.Thread.Sleep(150); }
+    public static void Arrastar(int x, int y, int dx, int dy) {
+        SetCursorPos(x, y); Pausa(); mouse_event(2, 0, 0, 0, UIntPtr.Zero); Pausa();
+        SetCursorPos(x + dx / 2, y + dy / 2); Pausa(); SetCursorPos(x + dx, y + dy); Pausa();
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero); Pausa();
+    }
+    public static void Clicar(int x, int y) { Arrastar(x, y, 0, 0); }
     public static void Foto(string arquivo) {
         var b = System.Windows.Forms.SystemInformation.VirtualScreen;
         using (var bmp = new Bitmap(b.Width, b.Height)) {
@@ -84,6 +101,26 @@ try {
         ([T]::NoPonto(($r.E + $r.D) / 2, ($r.C + $r.B) / 2) -eq $j)
     [T]::Foto((Join-Path $saida 'por-cima.png'))
 
+    # Sem a cara de navegador: a barra dele some, entra a nossa, e os cantos ficam arredondados
+    $programa = (Programa).ProcessId
+    $meio = [int](($r.E + $r.D) / 2)
+    $topoBarra = $r.C..($r.C + 60) | Where-Object { [T]::Dono($meio, $_) -eq $programa } | Select-Object -First 1
+    Conferir 'a nossa barra aparece no topo' ([bool]$topoBarra)
+    $topoPagina = $topoBarra..($topoBarra + 60) | Where-Object { [T]::NoPonto($meio, $_) -eq $j } | Select-Object -First 1
+    Conferir "a página vem logo abaixo da barra (barra $topoBarra, página $topoPagina, janela $($r.C))" ([bool]$topoPagina)
+    $sobra = @($r.C..($topoBarra - 1) | Where-Object { $_ -lt $topoBarra -and [T]::NoPonto($meio, $_) -eq $j })
+    Conferir "não sobra nada da barra do navegador ($($sobra.Count) linhas)" ($sobra.Count -eq 0)
+    $corBarra = [T]::Cor($meio - 60, $topoBarra + 5); $corPagina = [T]::Cor($meio, $topoPagina + 5)
+    Conferir "cores na tela: barra $corBarra, página $corPagina" ($corBarra -in '250,249,245', '38,38,36' -and $corPagina -eq '140,199,214')
+    $base = ($r.B)..($r.B - 40) | Where-Object { [T]::NoPonto($meio, $_) -eq $j } | Select-Object -First 1
+    $lado = ($r.E)..($r.E + 40) | Where-Object { [T]::NoPonto($_, [int](($r.C + $r.B) / 2)) -eq $j } | Select-Object -First 1
+    Conferir 'canto de baixo arredondado' ([T]::NoPonto($lado, $base) -ne $j)
+
+    [T]::Arrastar($meio, $topoBarra + 10, -120, 5)
+    $n = New-Object T+R; [T]::GetWindowRect($j, [ref]$n) | Out-Null
+    Conferir "arrastar a barra leva a janela ($($r.E),$($r.C) para $($n.E),$($n.C))" ($n.E -eq $r.E - 120 -and $n.C -eq $r.C + 5)
+    Conferir 'a barra acompanha a janela' ([T]::Dono($meio - 120, $topoBarra + 15) -eq $programa)
+
     [T]::SetWindowPos($j, [IntPtr]::Zero, 80, 60, 520, 560, 4) | Out-Null
     Start-Sleep 1
     AltQ
@@ -101,6 +138,14 @@ try {
     Esperar 'fecha de novo' { -not (Aberta) }
     Iniciar
     Esperar 'abrir o arquivo de novo reaproveita o que já está rodando' { Aberta } 60
+
+    Start-Sleep 1
+    $n = New-Object T+R; [T]::GetWindowRect((Janela), [ref]$n) | Out-Null
+    $x = $n.D - 28; $y = $n.C..($n.C + 60) | Where-Object { [T]::Dono($x, $_) -eq (Programa).ProcessId } | Select-Object -First 1
+    [T]::Clicar($x, $y + 12)
+    Esperar 'o X fecha' { -not (Aberta) }
+    AltQ
+    Esperar 'abre depois do X' { Aberta }
 
     foreach ($vez in 1..5) {
         AltQ
