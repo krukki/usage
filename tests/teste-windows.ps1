@@ -99,13 +99,22 @@ try {
     Esperar 'fecha de novo' { -not (Aberta) }
     Iniciar
     Esperar 'abrir o arquivo de novo reaproveita o que já está rodando' { Aberta } 60
+
+    foreach ($vez in 1..5) {
+        [T]::Atalho()
+        Esperar "fecha rápido ($vez)" { -not (Aberta) }
+        [T]::Atalho()
+        Esperar "reabre logo em seguida ($vez)" { Aberta } 15
+    }
+
     $copias = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" })
     Conferir 'só uma cópia rodando' ($copias.Count -eq 1)
 } catch {
     [T]::Foto((Join-Path $saida 'falha.png'))
     $erro = Join-Path $pasta 'erro.txt'
     $detalhe = if (Test-Path $erro) { (Get-Content $erro -Raw) -replace '\r?\n', ' | ' } else { '' }
-    Write-Host "::error::$_ $detalhe"
+    $navegadores = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$pasta*" -and $_.CommandLine -notlike '*--type=*' }).Name -join ', '
+    Write-Host "::error::$_ $detalhe [processos: $navegadores]"
     exit 1
 } finally {
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$pasta*" -and $_.ProcessId -ne $PID } |

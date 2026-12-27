@@ -35,8 +35,9 @@ public class UsoClaude : Form
     readonly System.Windows.Forms.Timer relogio = new System.Windows.Forms.Timer();
     readonly NotifyIcon bandeja = new NotifyIcon();
     IntPtr janela = IntPtr.Zero;
-    bool abrindo;
-    DateTime inicioAbertura, ultimaBusca;
+    bool abrindo, lancado;
+    DateTime inicioAbertura, ultimaBusca, ultimoLancamento;
+    string navegador;
 
     public static void Iniciar(string script, string url, string pasta, bool silencioso)
     {
@@ -115,19 +116,44 @@ public class UsoClaude : Form
         var abertas = Janelas();
         if (abertas.Count > 0) { Mostrar(abertas[0]); return; }
 
-        string navegador = AcharNavegador();
+        navegador = AcharNavegador();
         if (navegador == null) { Avisar("Não achei o Edge nem o Chrome neste PC."); return; }
 
+        abrindo = true;
+        lancado = false;
+        inicioAbertura = DateTime.UtcNow;
+        ultimaBusca = DateTime.MinValue;
+        relogio.Start();
+        Acompanhar();
+    }
+
+    void Lancar()
+    {
+        lancado = true;
+        ultimoLancamento = DateTime.UtcNow;
         var info = new ProcessStartInfo(navegador, string.Format(
             "--app=\"{0}\" --user-data-dir=\"{1}\" --no-first-run --no-default-browser-check --window-size={2},{3}",
             url, perfil, LarguraPadrao, AlturaPadrao));
         info.UseShellExecute = false;
         try { using (var p = Process.Start(info)) processos.Add(p.Id); }
-        catch (Exception e) { Avisar("Não consegui abrir o navegador: " + e.Message); return; }
+        catch (Exception e)
+        {
+            abrindo = false;
+            relogio.Stop();
+            Avisar("Não consegui abrir o navegador: " + e.Message);
+        }
+    }
 
-        abrindo = true;
-        inicioAbertura = ultimaBusca = DateTime.UtcNow;
-        relogio.Start();
+    // Um navegador que ainda está fechando engole o pedido de abrir. Por isso: espera ele
+    // sair antes de pedir, e pede de novo se o pedido sumiu junto com ele.
+    void TentarLancar(DateTime agora)
+    {
+        if ((agora - ultimaBusca).TotalSeconds < 0.5) return;
+        ultimaBusca = agora;
+        BuscarProcessos();
+        bool livre = processos.Count == 0;
+        if (!lancado) { if (livre || (agora - inicioAbertura).TotalSeconds > 4) Lancar(); }
+        else if (livre && (agora - ultimoLancamento).TotalSeconds > 2) Lancar();
     }
 
     void Fechar(List<IntPtr> abertas)
@@ -158,12 +184,7 @@ public class UsoClaude : Form
                     relogio.Stop();
                     Avisar("O navegador demorou demais para abrir. Tente de novo.");
                 }
-                else if ((agora - ultimaBusca).TotalSeconds > 1.5)
-                {
-                    // O navegador pode ter passado a janela para outro processo dele.
-                    ultimaBusca = agora;
-                    BuscarProcessos();
-                }
+                else TentarLancar(agora);
                 return;
             }
             abrindo = false;
@@ -210,7 +231,8 @@ public class UsoClaude : Form
                 foreach (ManagementBaseObject p in lista)
                 {
                     var linha = p["CommandLine"] as string;
-                    if (linha != null && linha.IndexOf(perfil, StringComparison.OrdinalIgnoreCase) >= 0)
+                    // "--type=" são os auxiliares; as janelas são do processo principal.
+                    if (linha != null && !linha.Contains("--type=") && linha.IndexOf(perfil, StringComparison.OrdinalIgnoreCase) >= 0)
                         processos.Add(Convert.ToInt32(p["ProcessId"]));
                 }
         }
