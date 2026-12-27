@@ -31,8 +31,7 @@ public static class T {
         return achada;
     }
     public static IntPtr NoPonto(int x, int y) { return GetAncestor(WindowFromPoint(new Point(x, y)), 2); }
-    public static void Atalho() {
-        byte[] t = { 0x11, 0x12, 0x55 };
+    public static void Atalho(params byte[] t) {
         foreach (byte k in t) keybd_event(k, 0, 0, UIntPtr.Zero);
         Array.Reverse(t);
         foreach (byte k in t) keybd_event(k, 0, 2, UIntPtr.Zero);
@@ -53,7 +52,10 @@ function Esperar([string]$oQue, [scriptblock]$condicao, [int]$segundos = 40) {
     while ((Get-Date) -lt $fim) { if (& $condicao) { Passou $oQue; return }; Start-Sleep -Milliseconds 200 }
     throw "Falhou: $oQue"
 }
-function Passou([string]$oQue) { Write-Host "::notice::OK: $oQue" }
+$script:total = 0
+function Passou([string]$oQue) { $script:total++; Write-Host "OK: $oQue" }
+function AltQ { [T]::Atalho([byte[]](0x12, 0x51)) }
+function Programa { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" } }
 function Conferir([string]$oQue, [bool]$ok) { if ($ok) { Passou $oQue } else { throw "Falhou: $oQue" } }
 function Janela { [T]::Achar('Teste de uso') }
 function Aberta { (Janela) -ne [IntPtr]::Zero }
@@ -84,31 +86,59 @@ try {
 
     [T]::SetWindowPos($j, [IntPtr]::Zero, 80, 60, 520, 560, 4) | Out-Null
     Start-Sleep 1
-    [T]::Atalho()
-    Esperar 'Ctrl+Alt+U fecha' { -not (Aberta) }
+    AltQ
+    Esperar 'Alt+Q fecha' { -not (Aberta) }
 
     [T]::SetForegroundWindow($bloco.MainWindowHandle) | Out-Null
-    [T]::Atalho()
-    Esperar 'Ctrl+Alt+U abre de dentro de outro programa' { Aberta }
+    AltQ
+    Esperar 'Alt+Q abre de dentro de outro programa' { Aberta }
     Esperar 'volta no lugar e tamanho onde foi deixada' {
         $n = New-Object T+R; [T]::GetWindowRect((Janela), [ref]$n) | Out-Null
         $n.E -eq 80 -and $n.C -eq 60 -and ($n.D - $n.E) -eq 520 -and ($n.B - $n.C) -eq 560
     }
 
-    [T]::Atalho()
+    AltQ
     Esperar 'fecha de novo' { -not (Aberta) }
     Iniciar
     Esperar 'abrir o arquivo de novo reaproveita o que já está rodando' { Aberta } 60
 
     foreach ($vez in 1..5) {
-        [T]::Atalho()
+        AltQ
         Esperar "fecha rápido ($vez)" { -not (Aberta) }
-        [T]::Atalho()
+        AltQ
         Esperar "reabre logo em seguida ($vez)" { Aberta } 15
     }
 
-    $copias = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" })
+    $copias = @(Programa)
     Conferir 'só uma cópia rodando' ($copias.Count -eq 1)
+
+    AltQ
+    Esperar 'fecha para medir' { -not (Aberta) }
+    Esperar 'o navegador sai da memória ao fechar' {
+        -not (Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$pasta*" })
+    }
+    Start-Sleep 5
+    $p = Get-Process -Id $copias[0].ProcessId
+    $cpu = $p.TotalProcessorTime.TotalMilliseconds
+    Start-Sleep 10
+    $p.Refresh()
+    $gasto = 'memória {0:N0} MB (privada {1:N0} MB), CPU {2:N0} ms em 10 s' -f `
+        ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu)
+
+    # Outro atalho, escolhido antes de abrir o programa
+    Stop-Process -Id $p.Id -Force
+    Esperar 'programa encerrado' { -not (Programa) }
+    Set-Content (Join-Path $pasta 'atalho.txt') 'F9'
+    Iniciar
+    Esperar 'abre com outro atalho salvo' { Aberta } 60
+    Start-Sleep 1
+    AltQ
+    Start-Sleep 2
+    Conferir 'Alt+Q deixa de valer' (Aberta)
+    [T]::Atalho([byte[]](0x78))
+    Esperar 'F9 fecha' { -not (Aberta) }
+
+    Write-Host "::notice::$script:total conferências OK. Fechado: $gasto"
 } catch {
     [T]::Foto((Join-Path $saida 'falha.png'))
     $erro = Join-Path $pasta 'erro.txt'

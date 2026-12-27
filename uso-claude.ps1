@@ -1,5 +1,5 @@
 ﻿# Uso do Claude: mostra a página oficial de uso numa janelinha por cima de tudo.
-# Ctrl+Alt+U abre e fecha. Este script só abre e posiciona a janela do navegador:
+# Alt+Q abre e fecha (dá para trocar no ícone perto do relógio). Este script só abre e posiciona a janela do navegador:
 # não lê a página, a senha, os cookies nem os números.
 param(
     [string]$Url = 'https://claude.ai/new#settings/usage',
@@ -30,7 +30,22 @@ public class UsoClaude : Form
     const string ChaveInicio = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string NomeInicio = "UsoClaude";
 
-    readonly string script, url, perfil, arquivoPosicao;
+    class Atalho
+    {
+        public readonly string Nome; public readonly int Mod; public readonly Keys Tecla;
+        public Atalho(string nome, int mod, Keys tecla) { Nome = nome; Mod = mod; Tecla = tecla; }
+    }
+    const int ALT = 0x1, CTRL = 0x2, SEM_REPETIR = 0x4000;
+    static readonly Atalho[] Atalhos = {
+        new Atalho("Alt+Q", ALT, Keys.Q), // o primeiro é o padrão
+        new Atalho("F9", 0, Keys.F9),
+        new Atalho("Pause", 0, Keys.Pause),
+        new Atalho("Ctrl+Alt+U", CTRL | ALT, Keys.U)
+    };
+
+    readonly string script, url, perfil, arquivoPosicao, arquivoAtalho;
+    readonly ToolStripMenuItem itemAbrir = new ToolStripMenuItem(), itemAtalho = new ToolStripMenuItem("Atalho");
+    Atalho atalho;
     readonly HashSet<int> processos = new HashSet<int>();
     readonly System.Windows.Forms.Timer relogio = new System.Windows.Forms.Timer();
     readonly NotifyIcon bandeja = new NotifyIcon();
@@ -68,6 +83,7 @@ public class UsoClaude : Form
         this.url = url;
         perfil = Path.Combine(pasta, "navegador");
         arquivoPosicao = Path.Combine(pasta, "posicao.txt");
+        arquivoAtalho = Path.Combine(pasta, "atalho.txt");
         CreateHandle(); // este Form nunca aparece; só recebe o atalho
 
         var inicio = new ToolStripMenuItem("Iniciar com o Windows");
@@ -76,13 +92,19 @@ public class UsoClaude : Form
         inicio.Click += delegate { DefinirInicio(!inicio.Checked); inicio.Checked = IniciaComWindows(); };
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Abrir ou fechar (Ctrl+Alt+U)", null, delegate { Alternar(); });
+        itemAbrir.Click += delegate { Alternar(); };
+        menu.Items.Add(itemAbrir);
+        foreach (var opcao in Atalhos)
+        {
+            var a = opcao;
+            itemAtalho.DropDownItems.Add(a.Nome, null, delegate { TrocarAtalho(a); });
+        }
+        menu.Items.Add(itemAtalho);
         menu.Items.Add(inicio);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sair", null, delegate { Sair(); });
 
         bandeja.Icon = DesenharIcone();
-        bandeja.Text = "Uso do Claude (Ctrl+Alt+U)";
         bandeja.ContextMenuStrip = menu;
         bandeja.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Alternar(); };
         bandeja.Visible = true;
@@ -90,9 +112,54 @@ public class UsoClaude : Form
         relogio.Interval = 200;
         relogio.Tick += delegate { Acompanhar(); };
 
-        // CTRL + ALT + sem repetição
-        if (!RegisterHotKey(Handle, 1, 0x2 | 0x1 | 0x4000, (int)Keys.U))
-            Avisar("Outro programa já usa Ctrl+Alt+U. Clique neste ícone para abrir seu uso.");
+        var salvo = LerAtalho();
+        if (!Registrar(salvo))
+            Avisar("Outro programa já usa " + salvo.Nome + ". Clique neste ícone com o botão direito para escolher outro atalho.");
+        MostrarAtalho();
+    }
+
+    Atalho LerAtalho()
+    {
+        try
+        {
+            var nome = File.ReadAllText(arquivoAtalho).Trim();
+            foreach (var a in Atalhos) if (a.Nome == nome) return a;
+        }
+        catch (IOException) { } // ainda não escolheu nenhum
+        return Atalhos[0];
+    }
+
+    bool Registrar(Atalho a)
+    {
+        if (!RegisterHotKey(Handle, 1, a.Mod | SEM_REPETIR, (int)a.Tecla)) return false;
+        atalho = a;
+        return true;
+    }
+
+    void TrocarAtalho(Atalho novo)
+    {
+        var anterior = atalho;
+        UnregisterHotKey(Handle, 1);
+        atalho = null;
+        if (Registrar(novo))
+        {
+            try { File.WriteAllText(arquivoAtalho, novo.Nome); } catch (IOException) { }
+        }
+        else
+        {
+            if (anterior != null) Registrar(anterior);
+            Avisar("Outro programa já usa " + novo.Nome + ". Escolha outro atalho.");
+        }
+        MostrarAtalho();
+    }
+
+    void MostrarAtalho()
+    {
+        string sufixo = atalho == null ? "" : " (" + atalho.Nome + ")";
+        itemAbrir.Text = "Abrir ou fechar" + sufixo;
+        bandeja.Text = "Uso do Claude" + sufixo;
+        for (int i = 0; i < Atalhos.Length; i++)
+            ((ToolStripMenuItem)itemAtalho.DropDownItems[i]).Checked = Atalhos[i] == atalho;
     }
 
     protected override void WndProc(ref Message m)

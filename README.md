@@ -2,7 +2,7 @@
 
 Mostra a página oficial de uso do Claude numa janelinha que fica por cima de qualquer programa no Windows.
 
-**Ctrl+Alt+U** abre e fecha, de qualquer janela.
+**Alt+Q** abre e fecha, de qualquer janela. Para trocar por F9, Pause ou Ctrl+Alt+U, clique com o botão direito no ícone perto do relógio e escolha **Atalho**.
 
 ## Como usar
 
