@@ -447,8 +447,15 @@ public class UsoClaude : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312) Alternar(); // WM_HOTKEY
+        if (m.Msg == 0x0312) { Rastro("atalho"); Alternar(); } // WM_HOTKEY
         base.WndProc(ref m);
+    }
+
+    // TEMPORÁRIO: investigação do atalho perdido
+    void Rastro(string oQue)
+    {
+        File.AppendAllText(Path.Combine(pasta, "rastro.txt"), DateTime.Now.ToString("ss.fff") + " " + oQue + " vis=" + painel.Visible
+            + " abrindo=" + abrindo + " janela=" + janela + " foco=" + GetForegroundWindow() + ";");
     }
 
     double Fator()
@@ -463,6 +470,7 @@ public class UsoClaude : Form
 
     void Abrir()
     {
+        Rastro("abrir");
         if (painel.Visible) return;
         if (paginaInteira && Janelas().Count > 0) { SetForegroundWindow(janela); return; }
         if (!paginaInteira && !abrindo && janela != IntPtr.Zero && IsWindow(janela))
@@ -555,6 +563,7 @@ public class UsoClaude : Form
 
     void Fechar()
     {
+        Rastro("fechar");
         painel.Hide();
         painel.Limpar();
         if (paginaInteira) MarcarPronto();
@@ -677,6 +686,7 @@ public class UsoClaude : Form
             if (fecharAoAbrir) { FecharNavegador(); return; }
             janela = abertas[0];
             apareceu = agora;
+            Rastro("apareceu");
             if (paginaInteira) MostrarPagina(); else EsconderPagina(janela);
         }
         if (trocando)
@@ -772,6 +782,7 @@ public class UsoClaude : Form
         IntPtr atual = GetForegroundWindow();
         if (atual == IntPtr.Zero) return;
         if (!DoNavegador(atual)) { focoAnterior = atual; return; }
+        Rastro("devolve");
         IntPtr alvo = focoAnterior != IntPtr.Zero && IsWindow(focoAnterior) && !DoNavegador(focoAnterior) ? focoAnterior : GetShellWindow();
         // O Windows só deixa mudar o foco quem recebeu a última entrada; esta é uma entrada vazia.
         SendInput(1, new Entrada[1], Marshal.SizeOf(typeof(Entrada)));

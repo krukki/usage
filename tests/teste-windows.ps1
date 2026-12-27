@@ -1,6 +1,6 @@
 ﻿# Teste de ponta a ponta num Windows com área de trabalho. Usa uma página local, nunca o claude.ai.
 # As partes não dependem umas das outras e rodam em máquinas separadas, ao mesmo tempo.
-param([ValidateSet('uso', 'memoria', 'versoes')][string[]]$Partes = @('uso', 'memoria', 'versoes'))
+param([ValidateSet('uso', 'memoria', 'versoes', 'corrida')][string[]]$Partes = @('uso', 'memoria', 'versoes'))
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $pasta = Join-Path $env:TEMP ('UsoClaudeTeste' + (Get-Random))
@@ -195,6 +195,25 @@ try {
     }
     Esperar 'não sobra navegador aberto' { -not (Navegador) } 30
     Encerrar
+    }
+
+    if ($Partes -contains 'corrida') {
+    # Alt+Q bem na hora em que as barras aparecem, com o navegador novo e com o já usado
+    $falhas = @()
+    foreach ($vez in 1..6) {
+        Remove-Item (Join-Path $pasta 'rastro.txt') -ErrorAction SilentlyContinue
+        if ($vez % 2) { Remove-Item (Join-Path $pasta 'navegador') -Recurse -Force -ErrorAction SilentlyContinue }
+        Iniciar
+        Esperar "aparece ($vez)" { (Aberta) -and (Espelhando) } 60
+        $t = Get-Date -Format 'ss.fff'
+        $f = [T]::Quem([T]::GetForegroundWindow())
+        AltQ
+        Start-Sleep 2
+        if (Aberta) { $falhas += "vez $vez em ${t}, foco ${f}: $(Get-Content (Join-Path $pasta 'rastro.txt'))" }
+        Encerrar
+        Start-Sleep 1
+    }
+    if ($falhas) { throw ($falhas -join ' ### ') }
     }
 
     if ($Partes -contains 'memoria') {
