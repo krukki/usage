@@ -2,7 +2,7 @@
 # Ctrl+Alt+U abre e fecha. Este script só abre e posiciona a janela do navegador:
 # não lê a página, a senha, os cookies nem os números.
 param(
-    [string]$Url = 'https://claude.ai/settings/usage',
+    [string]$Url = 'https://claude.ai/new#settings/usage',
     [string]$Pasta = (Join-Path $env:LOCALAPPDATA 'UsoClaude'),
     [switch]$Silencioso   # não abre a janela ao iniciar (usado ao ligar o PC)
 )

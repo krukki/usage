@@ -14,7 +14,7 @@ Clique com o botão direito no ícone perto do relógio para **Iniciar com o Win
 
 ## O que ele faz e o que não faz
 
-- Abre `claude.ai/settings/usage` no Edge (ou no Chrome, se não houver Edge), num perfil separado do seu navegador normal.
+- Abre `claude.ai/new#settings/usage` no Edge (ou no Chrome, se não houver Edge), num perfil separado do seu navegador normal.
 - Não lê a página, a senha, os cookies nem os números. Quem mostra o uso é o próprio site.
 - A página recarrega cada vez que você abre a janela. Com ela aberta, os números podem ficar parados.
 - Não aparece por cima de jogos em tela cheia exclusiva.

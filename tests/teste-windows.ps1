@@ -58,7 +58,7 @@ function Conferir([string]$oQue, [bool]$ok) { if ($ok) { Passou $oQue } else { t
 function Janela { [T]::Achar('Teste de uso') }
 function Aberta { (Janela) -ne [IntPtr]::Zero }
 function Iniciar {
-    $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri
+    $pagina = ([Uri](Join-Path $PSScriptRoot 'pagina-de-teste.html')).AbsoluteUri + '#settings/usage'
     & (Join-Path $raiz 'uso-claude.cmd') -Url $pagina -Pasta $pasta
 }
 
