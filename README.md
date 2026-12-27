@@ -7,7 +7,7 @@ Um widget para Windows que mostra as suas barras de uso do Claude por cima de qu
 ## Como usar
 
 1. Baixe o projeto em **Code > Download ZIP** e extraia numa pasta fixa, como `Documentos\UsoClaude`.
-2. Dê dois cliques em `uso-claude.cmd`. Se o Windows avisar que o arquivo veio da internet, clique em **Mais informações > Executar assim mesmo**.
+2. Dê dois cliques em `uso-claude.cmd`. Na primeira vez ele monta o programa no seu PC, com o compilador que já vem no Windows, e leva alguns segundos a mais. Se o Windows avisar que o arquivo veio da internet, clique em **Mais informações > Executar assim mesmo**.
 3. Na primeira vez abre a página do Claude: entre na sua conta e feche a janela.
 4. Aperte **Alt+Q**.
 
@@ -29,6 +29,10 @@ No widget:
 - Não atualiza sozinho em intervalos. A página recarrega quando você abre o widget ou clica em atualizar.
 - Depois de fechar o widget, o navegador fica pronto por 10 minutos para reabrir na hora, e então sai da memória. Para ele sair logo, desmarque **Abrir mais rápido** no menu.
 - Não aparece por cima de jogos em tela cheia exclusiva.
+
+## Atualizar
+
+Baixe o ZIP de novo e abra o `uso-claude.cmd`. Ele troca a versão que estiver rodando.
 
 ## Remover
 
